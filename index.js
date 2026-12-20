@@ -571,7 +571,7 @@ export default definePluginEntry({
      *     (grant-driven path) - so a dead/retried agent run can never orphan an authorization.
      * Returns { blocked?, result? }.
      */
-    async function runExecutePipeline(requestId) {
+    async function runExecutePipelineCore(requestId) {
 let request;
 try {
   request = await stateStore.consumeApproval(requestId);
@@ -672,6 +672,20 @@ try {
   });
   throw new Error(`Signing failed: ${String(signErr?.message ?? "").slice(0, 200)}. No automatic retry.`);
 }
+    }
+
+    /**
+     * Normalizing wrapper: core returns tool-result shapes (fail/ok) or throws.
+     * Call sites expect { blocked?, result? } — normalize here so blocked
+     * outcomes propagate (fail-shaped = details.error true) and successes
+     * become result.
+     */
+    async function runExecutePipeline(requestId) {
+      const res = await runExecutePipelineCore(requestId);
+      if (res && res.details && res.details.error) {
+        return { blocked: res.content?.[0]?.text ?? "execute pipeline blocked" };
+      }
+      return { result: res };
     }
 
     /** Authoritative card: generated in CODE from VALIDATED fields only. */
