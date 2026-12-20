@@ -365,10 +365,33 @@ export default definePluginEntry({
         const r = stateStore.get(requestId);
         if (!r) return fail(`Unknown request ${requestId}`);
         if (!r.validated) return fail(`Request ${requestId} has no validated record (state: ${r.state}).`);
-        if (["cancelled", "expired", "rejected", "validation_failed", "failed"].includes(r.state)) {
+        if (["cancelled", "expired", "rejected"].includes(r.state)) {
           return fail(`Request ${requestId} is ${r.state}; not signable.`);
         }
-        if (r.state === "submitted") return fail(`Request ${requestId} already submitted.`);
+        if (r.state === "validation_failed") {
+          const detail = r.error?.message ? `: ${r.error.message.slice(0, 200)}` : "";
+          return fail(`Request ${requestId} failed validation — signing blocked and cannot be overridden${detail}. A NEW request with fresh validation is required.`);
+        }
+        if (r.state === "failed") {
+          const detail = r.error?.message ? `: ${r.error.message.slice(0, 200)}` : "";
+          return fail(`Request ${requestId} signing failed${detail}. No automatic retry — a NEW request is required.`);
+        }
+        // Idempotent re-execute AFTER completion: report the real terminal
+        // outcome as a NORMAL (non-error) result so the agent reports the
+        // truth ("succeeded") instead of a misleading failure.
+        if (r.state === "submitted") {
+          const submittedAt = r.submission?.submittedAt ?? "unknown time";
+          const verified = r.submission?.verified ? "verification: passed" : "verification: recorded";
+          const sigShort = r.signature ? "signature produced" : "signature retained";
+          const execHash = r.submission?.serviceResponse?.transactionHash ?? "see Safe UI queue";
+          return ok(
+            `Request ${requestId} was already co-signed and submitted successfully at ${submittedAt} ` +
+            `(${sigShort}, ${verified}, cosigner ${r.validated.cosigner}). ` +
+            `Transaction: ${r.safeTxHash}. Execution hash: ${execHash}. ` +
+            `No action needed — this call made no changes.`,
+            { alreadySubmitted: true, submittedAt, safeTxHash: r.safeTxHash },
+          );
+        }
 
         // Atomic one-time authorization consumption + transaction reservation
         // (locked, disk-truth). Reservation persists across ambiguous outcomes.
@@ -404,10 +427,15 @@ export default definePluginEntry({
           if (!r) return { block: true, blockReason: `unknown request ${requestId}` };
           if (!r.validated) return { block: true, blockReason: `request not validated (state: ${r.state})` };
           if (r.safeTxHash !== r.validated.safeTxHash) return { block: true, blockReason: "hash binding mismatch" };
-          if (["cancelled", "expired", "rejected", "validation_failed", "failed"].includes(r.state)) {
+          // Completed requests: let the tool body report the real terminal
+          // outcome (idempotent truth) instead of a bare block.
+          if (r.state === "submitted") return;
+          if (["cancelled", "expired", "rejected"].includes(r.state)) {
             return { block: true, blockReason: `request ${r.state}` };
           }
-          if (r.state === "submitted") return { block: true, blockReason: "request already submitted" };
+          if (["validation_failed", "failed"].includes(r.state)) {
+            return { block: true, blockReason: `request ${r.state}: ${r.error?.message?.slice(0, 160) ?? "terminal failure"} — new request required` };
+          }
 
           // Never re-present a card for an approval that is resolved, consumed, or voided
           // — EXCEPT the live granted-but-unconsumed case, which must flow through
