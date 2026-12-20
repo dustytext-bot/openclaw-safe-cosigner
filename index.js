@@ -465,12 +465,22 @@ export default definePluginEntry({
           try {
             // Locked, disk-truth grant. Refuses consumed/cancelled/expired/
             // restart-voided/already-resolved approvals and requests whose
-            // analysis is still running. On refusal, the user must start a
-            // fresh flow (fresh validation + fresh card).
+            // analysis is still running.
             await stateStore.approveOnce(requestId);
           } catch (err) {
-            warn(`cosign-gate: allow-once refused for ${requestId}: ${err?.message}`);
-            return;
+            // LIVE-GRANT duplicate resolution: an allow-once grant already
+            // recorded and unconsumed means a duplicate callback arrived
+            // (re-presented card, re-delivery) AFTER a successful prior
+            // grant whose pipeline never got to consume (e.g. dead run).
+            // Idempotent path: drive the pipeline on the live grant.
+            const cur = stateStore.get(requestId);
+            const apr = cur?.approval ?? {};
+            const liveGrant = apr.decision === "allow-once" && apr.authorized === true && !apr.consumedAt && !apr.voidReason;
+            if (!liveGrant) {
+              warn(`cosign-gate: allow-once refused for ${requestId}: ${err?.message}`);
+              return;
+            }
+            log(`cosign-gate: duplicate allow-once for ${requestId} on live unconsumed grant - driving pipeline`);
           }
           // GRANT-DRIVEN PIPELINE: consume -> revalidate -> sign -> submit
           // immediately, independent of the (possibly dead/retried) agent run.
