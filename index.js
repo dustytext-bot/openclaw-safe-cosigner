@@ -380,17 +380,7 @@ export default definePluginEntry({
         // outcome as a NORMAL (non-error) result so the agent reports the
         // truth ("succeeded") instead of a misleading failure.
         if (r.state === "submitted") {
-          const submittedAt = r.submission?.submittedAt ?? "unknown time";
-          const verified = r.submission?.verified ? "verification: passed" : "verification: recorded";
-          const sigShort = r.signature ? "signature produced" : "signature retained";
-          const execHash = r.submission?.serviceResponse?.transactionHash ?? "see Safe UI queue";
-          return ok(
-            `Request ${requestId} was already co-signed and submitted successfully at ${submittedAt} ` +
-            `(${sigShort}, ${verified}, cosigner ${r.validated.cosigner}). ` +
-            `Transaction: ${r.safeTxHash}. Execution hash: ${execHash}. ` +
-            `No action needed — this call made no changes.`,
-            { alreadySubmitted: true, submittedAt, safeTxHash: r.safeTxHash },
-          );
+          return reportTerminalOutcome(requestId, r);
         }
 
         // Atomic one-time authorization consumption + transaction reservation
@@ -406,9 +396,23 @@ export default definePluginEntry({
         try {
           pipeline = await runExecutePipeline(requestId);
         } catch (err) {
+          // Race window: the grant-driven pipeline may have consumed and even
+          // completed while this call was in flight. Report the REAL terminal
+          // outcome in that case, not a raw consume error.
+          const now = stateStore.get(requestId);
+          if (now && (now.signature || ["signed", "submitted", "uncertain"].includes(now.state))) {
+            return reportTerminalOutcome(requestId, now);
+          }
           return fail(String(err?.message ?? err).slice(0, 300));
         }
-        if (pipeline.blocked) return fail(pipeline.blocked);
+        if (pipeline.blocked) {
+          // same race check for blocked paths (e.g. consumed mid-flight)
+          const now = stateStore.get(requestId);
+          if (now && (now.signature || ["signed", "submitted", "uncertain"].includes(now.state))) {
+            return reportTerminalOutcome(requestId, now);
+          }
+          return fail(pipeline.blocked);
+        }
         return pipeline.result;      },
     }));
 
@@ -700,6 +704,37 @@ try {
   });
   throw new Error(`Signing failed: ${String(signErr?.message ?? "").slice(0, 200)}. No automatic retry.`);
 }
+    }
+
+    /** Truthful terminal report for completed/ambiguous requests (success-shaped,
+     *  non-error) so agents report reality instead of a misleading failure. */
+    function reportTerminalOutcome(requestId, r) {
+      if (r.state === "submitted") {
+        const submittedAt = r.submission?.submittedAt ?? "unknown time";
+        const verified = r.submission?.verified ? "verification: passed" : "verification: recorded";
+        const sigShort = r.signature ? "signature produced" : "signature retained";
+        const execHash = r.submission?.serviceResponse?.transactionHash ?? "see Safe UI queue";
+        return ok(
+          `Request ${requestId} was already co-signed and submitted successfully at ${submittedAt} ` +
+          `(${sigShort}, ${verified}, cosigner ${r.validated.cosigner}). ` +
+          `Transaction: ${r.safeTxHash}. Execution hash: ${execHash}. ` +
+          `No action needed — this call made no changes.`,
+          { alreadySubmitted: true, submittedAt, safeTxHash: r.safeTxHash },
+        );
+      }
+      if (r.signature) {
+        return ok(
+          `Request ${requestId} co-signature was PRODUCED (signed by ${r.validated.cosigner}) and the ` +
+          `pipeline is mid-flight or submission was ambiguous (state: ${r.state}). ` +
+          `Check cosign_status / the Safe UI for the final outcome. Transaction: ${r.safeTxHash}.`,
+          { signatureProduced: true, state: r.state, safeTxHash: r.safeTxHash },
+        );
+      }
+      return ok(
+        `Request ${requestId} is in state ${r.state} after pipeline activity (no signature produced yet). ` +
+        `Check cosign_status for the live outcome.`,
+        { state: r.state },
+      );
     }
 
     /**
