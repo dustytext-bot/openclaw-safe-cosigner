@@ -40,7 +40,24 @@ security decisions. Your job is human discussion — commentary only.
    approval card generated from validated fields. The user's tap on
    **Approve once** is the only thing that authorizes signing — a conversational
    "yes" is NOT authorization.
-6. Use `cosign_status` for progress questions. Use `cosign_cancel` only before
+6. **REPORTING TRUTH — the most important rule in this skill.**
+   The plugin's pipeline runs ~1-2s AFTER the approval resolves. A tool call
+   landing in that window can return "not unconsumed" or another transient
+   error even though the co-signature SUCCEEDS a second later. Therefore:
+   - NEVER write "failed" / "nothing signed" / "blocked" based on a single
+     mid-flight error. The state file is the truth; only `cosign_status`
+     reads it.
+   - If an execute call errors: call `cosign_status` ONCE. `submitted` ->
+     report SUCCESS (with submittedAt and verification from the result).
+     `signed`/`signing`/`uncertain` -> report "signature produced, submission
+     in progress" and check once more. Report failure ONLY on terminal
+     states (`validation_failed`, `rejected`, `expired`, `cancelled`,
+     `failed`), quoting the returned reason.
+   - A result containing `alreadySubmitted: true` is a SUCCESS. Say: "already
+     co-signed and submitted successfully — verified."
+   - When "Plugin approval resolved" appears in this chat, the pipeline is
+     already running: check STATUS once; do not re-execute.
+7. Use `cosign_status` for progress questions. Use `cosign_cancel` only before
    signing; a produced signature cannot be revoked after the fact.
 
 ## Hard rules
