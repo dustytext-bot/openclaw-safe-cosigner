@@ -77,10 +77,20 @@ test("late allow-once refused after consumption / cancel / restart-void / prior 
   await s.approveOnce("LD");
   await s.consumeApproval("LD");
   await assert.rejects(() => s.approveOnce("LD"), /already/);
-  // E: analysis still running — must refuse
+  // E: RUNNING analysis defers authorization; absent analysis never blocks
   const { s: s3, mk: mk3 } = fresh();
   await mk3("LE", { analysis: "running", hash: "le" });
-  await assert.rejects(() => s3.approveOnce("LE"), /analysis incomplete/i);
+  await assert.rejects(() => s3.approveOnce("LE"), /analysis in progress|deferred/i);
+  // request with NO analysis field at all: grant works (commentary optional)
+  await s3.create({
+    requestId: "LF", state: "analyzing", network: "sepolia", safeTxHash: "0xlf",
+    validated: { safeTxHash: "0xlf", safeAddress: "0xsafe", cosigner: "0xc", otherOwners: ["0xo1"], tx: { to: "0xto", nonce: 9 } },
+    analysis: null,
+    approval: { authorized: false, decision: null, boundHash: "sepolia:0xlf", configVersion: 1 },
+    configVersion: 1,
+  });
+  await s3.approveOnce("LF"); // must not throw
+  await s3.consumeApproval("LF");
   rmSync(dir, { recursive: true, force: true });
   rmSync(dir2, { recursive: true, force: true });
 });

@@ -197,9 +197,12 @@ export class StateStore {
       // Analysis must be TERMINAL before authorization (completed / failed /
       // timeout). Still-running analysis never authorizes — derived from the
       // record, not from caller-supplied flags.
+      // Analysis is optional commentary (the card reports its status). Only
+      // an actively-running analysis marker defers authorization; absent or
+      // failed/timeout analysis never blocks the factual card.
       const aStatus = cur.analysis?.status;
-      if (!aStatus || aStatus === "running" || aStatus === "pending") {
-        throw new Error(`request ${requestId}: analysis incomplete (${aStatus ?? "none"}); authorization refused until analysis finishes`);
+      if (aStatus === "running" || aStatus === "pending") {
+        throw new Error(`request ${requestId}: analysis in progress (${aStatus}); authorization deferred until it settles`);
       }
       data.requests[requestId] = {
         ...cur,
