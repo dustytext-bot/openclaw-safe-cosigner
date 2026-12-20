@@ -141,6 +141,31 @@ Net effect: with a default-deny agent, yes — you'll likely need to explicitly
 allow the five tool names, then restart. With a permissive posture the tools
 may already be visible; check before assuming.
 
+## How it works (grant-driven pipeline)
+
+The approval tap drives everything. The `before_tool_call` gate attaches an
+official approval card to `cosign_execute`; when the trusted owner resolves it
+(Telegram button tap or typed `/approve <id> allow-once`), the plugin's
+`onResolution` runs the **entire remaining pipeline itself**:
+
+1. atomically consumes the authorization and reserves the transaction
+   (`network:safe:hash:cosigner` — one signature per tx, per co-signer)
+2. pre-sign revalidation against live state (proposal not executed/cancelled,
+   2-of-3 intact, co-signer still an owner, nonce current, a valid prior
+   confirmation from another owner present)
+3. signs with the configured signer (digest recomputed from validated fields)
+4. posts the confirmation to the Safe Transaction Service and verifies it is
+   service-visible
+
+**This is independent of the agent session** — a retried, dead, or jammed agent
+run cannot orphan an approval. The agent's later `cosign_execute`/status calls
+receive the truthful terminal outcome ("already co-signed and submitted
+successfully — verified") rather than an error.
+
+Companion behavior rules for agents (analysis is commentary, no background
+stage exists, truthful reporting) live in
+`skills/safe-cosign-review/SKILL.md`, shipped with the plugin.
+
 ## Runtime requirements — what the underlying stack needs
 
 Everything runs on standard EVM/Ethereum infrastructure; nothing exotic or
@@ -228,6 +253,28 @@ These were real failures observed installing this plugin on OpenClaw 2026.10.5.
    TX-service endpoints; the api-kit dependency is no longer used for lookups
    or confirmations.
 
+- **Grant recorded (allow-once) but nothing signs; card re-presents.**
+  Lifecycle causes we hit, in check order: (1) an analysis-running marker
+  blocks authorization (only RUNNING analysis should defer; absent/failed
+  analysis must not), (2) pre-sign revalidation throwing (missing import,
+  stale-reservation conflict) — check `pipelineError`/`error` in
+  `state.json`; journal lines for "grant-driven pipeline" show what actually
+  ran, (3) the agent-session run died before consuming its grant — fixed by
+  the grant-driven pipeline; on an older build, restart the flow (fresh
+  request + fresh approval).
+- **Silent success / reported failure.** An execute call racing the ~1-2s
+  pipeline can return "not unconsumed" while the signature lands a second
+  later. The plugin returns truthful terminal outcomes
+  (`alreadySubmitted: true`, signature-produced reports) in the current
+  build; agent narration rules ship in the companion skill.
+- **A live granted approval disappears after reload/restart.** Restart
+  semantics void unconsumed grants by design (`voidReason: "restart"`). Do
+  not reload between tap and pipeline completion; diagnostics that boot the
+  plugin void grants unless run with `COSIGN_NO_VOID=1`.
+- **"Transaction already reserved ... under request <id>".** Another request
+  holds the tx reservation. If it is terminal with NO signature
+  (service-verified), release it; a produced signature is retained and its
+  receipt stands.
 5. **Default Sepolia RPC silently hangs on Safe reads.** Configure a responsive
    endpoint per network via `rpcOverrides` (e.g.
    `{"sepolia":"https://ethereum-sepolia-rpc.publicnode.com"}`).
