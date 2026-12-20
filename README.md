@@ -141,6 +141,36 @@ Net effect: with a default-deny agent, yes — you'll likely need to explicitly
 allow the five tool names, then restart. With a permissive posture the tools
 may already be visible; check before assuming.
 
+## Binding to a different agent, account, or approver
+
+Defaults: the plugin binds to the **`main` agent**, the **default Telegram
+account**, and the **gateway owner** as the approver (via the Telegram
+approver resolution: `execApprovals.approvers` or its numeric owner-ID
+fallback). None of these are hard-wired — each is one config field.
+
+- **Different agent** (e.g. a dedicated `signer` agent):
+  `plugins.entries["cosign-gate"].config.allowedAgentId = "<agentId>"`.
+  Only that agent's cosign tool calls are gated and served; calls from other
+  agents are rejected by the gate. Restart the gateway after the change so
+  the tool surface re-assembles (same restart rule as any policy edit).
+  Its tool policy also needs the five `cosign_*` names allowed (see Tool
+  exposure below) if that agent uses a default-deny posture.
+- **Different Telegram account**: approvals route through
+  `approvals.plugin.targets` — add/point an entry
+  `{channel: "telegram", to: "<numericTgUserId>"}` for the account that
+  should receive the cards. To *resolve* (tap approve) from a different
+  person/bot, their numeric Telegram user ID must be in the Telegram
+  approver list (`channels.telegram.execApprovals.approvers`, or reachable
+  via the owner-ID fallback for that account).
+- **Multiple approvers / co-owner taps**: not in v1 — allowedDecisions are
+  `["allow-once", "deny"]` from a single approved resolution; a second human
+  signature layer would be a Safe-level change (add owners/threshold), not a
+  plugin setting.
+- The in-person `snarling/display` routing target is independent and
+  untouched by any of these changes.
+
+Full field reference: `INSTALL-CONFIG.md` (sections 2 and 3).
+
 ## How it works (grant-driven pipeline)
 
 The approval tap drives everything. The `before_tool_call` gate attaches an
