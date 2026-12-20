@@ -11,8 +11,8 @@
  * Validation failure throws SafeValidationError with a specific reason.
  */
 import { ethers } from "ethers";
-import SafeApiKit from "@safe-global/api-kit";
 import { NETWORKS } from "./networks.js";
+import { getMultisigTransaction } from "./rest.js";
 
 export class SafeValidationError extends Error {
   constructor(reason, detail) {
@@ -125,10 +125,9 @@ export async function validateProposal({ network, safeTxHash, serviceUrl, rpcUrl
     throw new SafeValidationError("invalid-hash", "safeTxHash is not a 32-byte hex string");
   }
 
-  const api = new SafeApiKit({ chainId: net.chainId, txServiceUrl: serviceUrl });
   let proposal;
   try {
-    proposal = await api.getTransaction(safeTxHash.toLowerCase());
+    proposal = await getMultisigTransaction(serviceUrl, safeTxHash);
   } catch (err) {
     throw new SafeValidationError("proposal-not-found", `Transaction Service lookup failed: ${err?.status ?? err?.message}`);
   }

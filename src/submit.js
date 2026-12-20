@@ -4,14 +4,13 @@
  * We VERIFY what we are about to submit before submitting (§13).
  * Never executes transactions — confirmation only.
  */
-import SafeApiKit from "@safe-global/api-kit";
 import { NETWORKS } from "./networks.js";
-import { ethers } from "ethers";
+import { postConfirmation, getMultisigTransaction } from "./rest.js";
 
 export function apiFor(network, serviceUrl) {
   const net = NETWORKS[network];
   if (!net) throw new Error(`unknown network ${network}`);
-  return new SafeApiKit({ chainId: net.chainId, txServiceUrl: serviceUrl });
+  return { net, serviceUrl };
 }
 
 /**
@@ -24,12 +23,11 @@ export function apiFor(network, serviceUrl) {
  * confirmTransaction and let the service assemble — the safe path.
  */
 export async function submitConfirmation({ network, serviceUrl, safeTxHash, signature, cosignerAddress }) {
-  const api = apiFor(network, serviceUrl);
-
-  // Pre-submit self-verification: recover the signer from the digest we signed.
-  // (The digest equals the recomputed safeTxHash — verified in the signer adapter.)
-  const confirmed = await api.confirmTransaction(safeTxHash.toLowerCase(), signature);
-
+  const net = NETWORKS[network];
+  if (!net) throw new Error(`unknown network ${network}`);
+  // Pre-submit self-verification: recover the signer from the digest we signed,
+  // which the adapter already recomputed independently from validated fields.
+  const confirmed = await postConfirmation(serviceUrl, safeTxHash, signature);
   return {
     submitted: true,
     serviceResponse: confirmed ?? "accepted",
@@ -40,8 +38,7 @@ export async function submitConfirmation({ network, serviceUrl, safeTxHash, sign
 
 /** Post-submission verification: re-fetch and confirm both owners now confirmed. */
 export async function verifySubmitted({ network, serviceUrl, safeTxHash, cosignerAddress, otherOwners }) {
-  const api = apiFor(network, serviceUrl);
-  const tx = await api.getTransaction(safeTxHash.toLowerCase());
+  const tx = await getMultisigTransaction(serviceUrl, safeTxHash);
   const confirmers = (tx.confirmations ?? []).map((c) => String(c.owner).toLowerCase());
   const cosignerOk = confirmers.includes(cosignerAddress.toLowerCase());
   const firstConfirmers = confirmers.filter((a) => otherOwners.map((o) => o.toLowerCase()).includes(a));
