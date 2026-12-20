@@ -1,0 +1,30 @@
+{
+  "name": "openclaw-safe-cosigner",
+  "version": "0.1.0",
+  "description": "Review and remotely approve Safe co-signatures through OpenClaw, using your own software or hardware signer.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "openclaw",
+    "safe",
+    "multisig",
+    "cosign",
+    "approval",
+    "plugin"
+  ],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@safe-global/api-kit": "^5.0.4",
+    "@safe-global/protocol-kit": "^8.0.13",
+    "ethers": "^6.18.0"
+  },
+  "displayName": "OpenClaw Safe Co-Signer",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dustytext-bot/openclaw-safe-cosigner"
+  }
+}

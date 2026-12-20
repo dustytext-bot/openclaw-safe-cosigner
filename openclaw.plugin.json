@@ -1,0 +1,23 @@
+{
+  "id": "cosign-gate",
+  "name": "Cosign Gate",
+  "version": "0.1.0",
+  "description": "Remote Safe co-signature plugin with code-enforced Telegram approval. Co-signs existing Safe proposals after deterministic validation and an official allow-once approval. Never executes transactions.",
+  "kind": "tool",
+  "entry": "index.js",
+  "contracts": {
+    "tools": ["cosign_request", "cosign_status", "cosign_cancel", "cosign_signer_info", "cosign_execute"],
+    "hooks": ["before_tool_call"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "allowedAgentId": { "type": "string", "description": "Agent whose cosign tool calls are gated (default: main)" },
+      "defaultNetwork": { "type": "string", "enum": ["base", "sepolia", "mainnet"], "description": "Optional default network when a hash arrives without one" },
+      "signingKeyFile": { "type": "string", "description": "Restricted (0600) key file path; prefer the secret-system env" },
+      "serviceOverrides": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Admin-only per-network Safe Transaction Service URL overrides" },
+      "rpcOverrides": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Admin-only per-network RPC URL overrides" }
+    }
+  }
+}
