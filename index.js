@@ -13,6 +13,7 @@ import { NETWORKS, parseSafeTxLink, resolveNetworkHint, SUPPORTED_NETWORK_LABELS
 import { validateProposal, SafeValidationError } from "./src/validate.js";
 import { SoftwareSignerAdapter, MockSignerAdapter, SignerError } from "./src/signers.js";
 import { submitConfirmation, verifySubmitted } from "./src/submit.js";
+import { getMultisigTransaction } from "./src/rest.js";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
