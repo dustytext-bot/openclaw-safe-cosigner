@@ -35,34 +35,34 @@ const TX = {
   nonce: 13,
 };
 
-test("state store: create/update/consume is atomic one-time", () => {
+test("state store: create/update/consume is atomic one-time", async () => {
   const { store, dir } = freshStore();
   const id = "req-1";
-  store.create({ requestId: id, state: "awaiting_approval", approval: { authorized: false, allowedDecisions: ["allow-once", "deny"], boundHash: "base:0xabc", configVersion: 1 } });
+  await store.create({ requestId: id, state: "awaiting_approval", approval: { authorized: false, allowedDecisions: ["allow-once", "deny"], boundHash: "base:0xabc", configVersion: 1 } });
   // resolution path
-  store.update(id, { approval: { ...store.get(id).approval, authorized: true, decision: "allow-once" } });
-  const consumed = store.consumeApproval(id);
+  await store.update(id, { approval: { ...store.get(id).approval, authorized: true, decision: "allow-once" } });
+  const consumed = await store.consumeApproval(id);
   assert.equal(consumed.approval.authorized, false);
   assert.ok(consumed.approval.consumedAt);
   // second consumption blocked
-  assert.throws(() => store.consumeApproval(id), /not unconsumed/);
+  await assert.rejects(() => store.consumeApproval(id), /not unconsumed/);
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("state store: restart voids all authorized approvals", () => {
+test("state store: restart voids all authorized approvals", async () => {
   const { store, dir } = freshStore();
-  store.create({ requestId: "r1", approval: { authorized: true } });
-  store.create({ requestId: "r2", approval: { authorized: true } });
-  assert.equal(store.voidAllAuthorizedApprovals(), 2);
-  assert.throws(() => store.consumeApproval("r1"), /not unconsumed/);
+  await store.create({ requestId: "r1", approval: { authorized: true } });
+  await store.create({ requestId: "r2", approval: { authorized: true } });
+  assert.equal(await store.voidAllAuthorizedApprovals(), 2);
+  await assert.rejects(() => store.consumeApproval("r1"), /not unconsumed/);
   assert.equal(store.get("r1").approval.voidReason, "restart");
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("state store: expired approval refused", () => {
+test("state store: expired approval refused", async () => {
   const { store, dir } = freshStore();
-  store.create({ requestId: "r3", approval: { authorized: true, expiresAt: Date.now() - 1000 } });
-  assert.throws(() => store.consumeApproval("r3"), /expired/);
+  await store.create({ requestId: "r3", approval: { authorized: true, expiresAt: Date.now() - 1000 } });
+  await assert.rejects(() => store.consumeApproval("r3"), /expired/);
   rmSync(dir, { recursive: true, force: true });
 });
 

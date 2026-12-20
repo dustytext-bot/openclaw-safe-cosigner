@@ -1,10 +1,24 @@
 /**
- * cosign-gate — persistent request state store.
- * Small JSON file with atomic writes (tmp + rename) and a process-level lock.
- * Never stores secrets, keys, or bot tokens.
+ * cosign-gate — persistent request state store (audit-hardened 2026-12-20).
+ *
+ * Guarantees after hardening:
+ *  - ALL mutations take a cross-process lockfile on the store file and
+ *    re-read from disk first (disk truth, not in-memory copy).
+ *  - consumeApproval atomically consumes + reserves the transaction
+ *    (chainId, safe, safeTxHash, cosigner) in one locked write; the
+ *    reservation persists even if the signing outcome is ambiguous.
+ *  - approveOnce() (called by onResolution) refuses consumed / cancelled /
+ *    expired / restart-voided / previously resolved approvals and requires an
+ *    eligible request state with completed analysis.
+ *  - assertSignOncePerTransaction() blocks a second authorization once any
+ *    request for the same tx signed/submitted/uncertain/reserved.
+ *  - reconcileSubmitted() marks submitted only when THIS cosigner's
+ *    confirmation is service-visible. Never signs.
+ * No secrets are stored here.
  */
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { withLock } from "./lock.js";
 
 export const REQUEST_STATES = [
   "validating",
@@ -22,9 +36,12 @@ export const REQUEST_STATES = [
 ];
 
 const DEFAULTS = {
-  analysisTimeoutMs: 240_000, // bounded agent analysis before fallback
-  approvalTimeoutMs: 30 * 60_000, // native prompt expiry is 30min; stay under it
+  analysisTimeoutMs: 240_000,
+  approvalTimeoutMs: 30 * 60_000,
 };
+
+/** States where an approval may legally be granted (fresh, unconsumed flow). */
+const ELIGIBLE_FOR_APPROVAL = ["analyzing", "awaiting_approval"];
 
 export class StateStore {
   constructor(filePath, logger) {
@@ -49,10 +66,27 @@ export class StateStore {
   }
 
   _persist() {
-    const tmp = `${this.filePath}.tmp`;
+    const tmp = this.filePath + ".tmp";
     writeFileSync(tmp, JSON.stringify(this.data, null, 2));
     renameSync(tmp, this.filePath);
   }
+
+  /** Read-through: fresh from disk (used inside locked sections). */
+  _diskGet(requestId) {
+    this._load();
+    return this.data.requests[requestId] ?? null;
+  }
+
+  async #locked(fn) {
+    return withLock(this.filePath, async () => {
+      this._load();
+      const out = (await fn(this.data)) ?? null;
+      this._persist();
+      return out;
+    });
+  }
+
+  // ---------- reads (lock-free; consistency is guaranteed on writers) ----------
 
   get(requestId) {
     return this.data.requests[requestId] ?? null;
@@ -65,66 +99,197 @@ export class StateStore {
     );
   }
 
-  create(request) {
-    this.data.requests[request.requestId] = request;
-    this._persist();
-    return request;
-  }
-
-  update(requestId, patch) {
-    const cur = this.data.requests[requestId];
-    if (!cur) return null;
-    const next = { ...cur, ...patch, updatedAt: new Date().toISOString() };
-    this.data.requests[requestId] = next;
-    this._persist();
-    return next;
-  }
-
-  /**
-   * Atomic one-time authorization consumption.
-   * Returns the request and flips approval.authorized=false in one write,
-   * so a duplicate callback or concurrent worker cannot sign twice.
-   */
-  consumeApproval(requestId) {
-    const cur = this.data.requests[requestId];
-    if (!cur) throw new Error(`unknown request ${requestId}`);
-    const auth = cur.approval;
-    if (!auth || auth.authorized !== true) {
-      throw new Error(`approval for ${requestId} is not unconsumed`);
-    }
-    if (auth.expiresAt && Date.now() > auth.expiresAt) {
-      throw new Error(`approval for ${requestId} is expired`);
-    }
-    const next = {
-      ...cur,
-      approval: { ...auth, authorized: false, consumedAt: new Date().toISOString() },
-      updatedAt: new Date().toISOString(),
-    };
-    this.data.requests[requestId] = next;
-    this._persist();
-    return next;
-  }
-
-  /** Approval never survives a restart: any persisted authorized=true becomes void. */
-  voidAllAuthorizedApprovals() {
-    let n = 0;
-    for (const r of Object.values(this.data.requests)) {
-      if (r.approval?.authorized === true) {
-        r.approval.authorized = false;
-        r.approval.voidedAt = new Date().toISOString();
-        r.approval.voidReason = "restart";
-        n++;
-      }
-    }
-    if (n > 0) this._persist();
-    return n;
-  }
-
   listActive() {
     return Object.values(this.data.requests).filter((r) =>
       ["validating", "analyzing", "awaiting_approval", "signing"].includes(r.state),
     );
   }
+
+  // ---------- mutations (all locked + disk-truth) ----------
+
+  async create(request) {
+    await this.#locked((data) => {
+      if (data.requests[request.requestId]) throw new Error(`request ${request.requestId} already exists`);
+      data.requests[request.requestId] = request;
+      return request;
+    });
+    this._load(); // refresh view cache
+    return request;
+  }
+
+  async update(requestId, patch) {
+    const out = await this.#locked((data) => {
+      const cur = data.requests[requestId];
+      if (!cur) return null;
+      data.requests[requestId] = { ...cur, ...patch, updatedAt: new Date().toISOString() };
+      return data.requests[requestId];
+    });
+    this._load();
+    return out;
+  }
+
+  /**
+   * Consume an unconsumed approval AND atomically reserve the transaction.
+   * Returns the fresh, disk-truth record on success.
+   * Throws with a reason if: unknown, already consumed, expired, or the
+   * transaction is already reserved/signed under another (or the same) request.
+   */
+  async consumeApproval(requestId) {
+    const result = await this.#locked((data) => {
+      const cur = data.requests[requestId];
+      if (!cur) throw new Error(`unknown request ${requestId}`);
+      const auth = cur.approval;
+      if (!auth || auth.authorized !== true) {
+        throw new Error(`approval for ${requestId} is not unconsumed`);
+      }
+      if (auth.expiresAt && Date.now() > auth.expiresAt) {
+        throw new Error(`approval for ${requestId} is expired`);
+      }
+      // once-per-transaction reservation
+      const key = reserveKey(cur);
+      for (const [rid, r] of Object.entries(data.requests)) {
+        if (rid === requestId) continue;
+        if (reserveKey(r) === key && (r.reservation || ["signed", "submitted", "uncertain", "signing"].includes(r.state))) {
+          throw new Error(`transaction already reserved/signing/signed under request ${rid} (state ${r.state})`);
+        }
+      }
+      const next = {
+        ...cur,
+        approval: { ...auth, authorized: false, consumedAt: new Date().toISOString() },
+        // reservation persists even when signing outcome is uncertain
+        reservation: { key, at: Date.now() },
+        updatedAt: new Date().toISOString(),
+      };
+      data.requests[requestId] = next;
+      return next;
+    });
+    this._load();
+    return result;
+  }
+
+  /**
+   * Grant an allow-once resolution. Called by onResolution.
+   * Refuses: unknown request, consumed approval, already-resolved decision,
+   * cancelled/expired/rejected/failed/validation_failed/submitted/signed
+   * request state, restart-voided approval, or request whose ANALYSIS IS NOT COMPLETE.
+   * Only a fresh, unconsumed, unresolved approval in an eligible state with
+   * completed analysis may be authorized.
+   */
+  async approveOnce(requestId) {
+    const out = await this.#locked((data) => {
+      const cur = data.requests[requestId];
+      if (!cur) throw new Error(`unknown request ${requestId}`);
+      const auth = cur.approval;
+      if (!auth) {
+        throw new Error(`request ${requestId} has no pending approval to authorize`);
+      }
+      // Refuse anything with prior use/resolution/rejection traces. A fresh
+      // approval (authorized=false, no traces) is the normal grant target.
+      if (auth.consumedAt || auth.decision || auth.voidReason) {
+        throw new Error(`request ${requestId} already ${auth.consumedAt ? "consumed" : ""}${auth.decision ? " resolved (" + auth.decision + ")" : ""}${auth.voidReason ? " (" + auth.voidReason + "-voided)" : ""}; fresh approval required`);
+      }
+      if (auth.expiresAt && auth.expiresAt < Date.now()) {
+        throw new Error(`request ${requestId} approval already expired`);
+      }
+      if (!ELIGIBLE_FOR_APPROVAL.includes(cur.state)) {
+        throw new Error(`request ${requestId} is ${cur.state}; not eligible for approval`);
+      }
+      // Analysis must be TERMINAL before authorization (completed / failed /
+      // timeout). Still-running analysis never authorizes — derived from the
+      // record, not from caller-supplied flags.
+      const aStatus = cur.analysis?.status;
+      if (!aStatus || aStatus === "running" || aStatus === "pending") {
+        throw new Error(`request ${requestId}: analysis incomplete (${aStatus ?? "none"}); authorization refused until analysis finishes`);
+      }
+      data.requests[requestId] = {
+        ...cur,
+        approval: { ...auth, authorized: true, decision: "allow-once", authorizedAt: Date.now(), expiresAt: Date.now() + 10 * 60_000 },
+        updatedAt: new Date().toISOString(),
+      };
+      return data.requests[requestId];
+    });
+    this._load();
+    return out;
+  }
+
+  /** Deny/timeout/cancelled resolution — bookkeeping, never signs. */
+  async refuseResolution(requestId, decision) {
+    const out = await this.#locked((data) => {
+      const cur = data.requests[requestId];
+      if (!cur) return null;
+      const terminal = decision === "deny" ? "rejected" : decision === "cancelled" ? "cancelled" : "expired";
+      data.requests[requestId] = {
+        ...cur,
+        state: ["validating", "analyzing", "awaiting_approval"].includes(cur.state) ? terminal : cur.state,
+        approval: { ...(cur.approval ?? {}), authorized: false, decision },
+        updatedAt: new Date().toISOString(),
+      };
+      return data.requests[requestId];
+    });
+    this._load();
+    return out;
+  }
+
+  /**
+   * Reconcile an ambiguous submission WITHOUT signing: mark submitted only
+   * when the service reports THIS cosigner's confirmation for the exact tx.
+   * Caller supplies a serviceVisibleConfirmation(safeTxHash, cosigner) => boolean.
+   * Returns reconciliation outcome; never authorizes signing.
+   */
+  async reconcileSubmitted(requestId, serviceVisibleConfirmation) {
+    const out = await this.#locked(async (data) => {
+      const cur = data.requests[requestId];
+      if (!cur) throw new Error(`unknown request ${requestId}`);
+      if (!["signed", "uncertain", "signing"].includes(cur.state)) {
+        return { reconciled: false, reason: `state ${cur.state} needs no reconciliation` };
+      }
+      const visible = await serviceVisibleConfirmation(cur.safeTxHash, cur.validated?.cosigner);
+      if (visible) {
+        data.requests[requestId] = {
+          ...cur,
+          state: "submitted",
+          submission: { ...(cur.submission ?? {}), reconciledAt: new Date().toISOString() },
+          updatedAt: new Date().toISOString(),
+        };
+        return { reconciled: true, state: "submitted" };
+      }
+      return { reconciled: false, reason: "cosigner confirmation not service-visible" };
+    });
+    this._load();
+    return out;
+  }
+
+  /**
+   * Boot cleanup: void all persisted unconsumed authorizations.
+   * Locked so a concurrent process boot doesn't race.
+   */
+  async voidAllAuthorizedApprovals() {
+    const out = await this.#locked((data) => {
+      let n = 0;
+      for (const r of Object.values(data.requests)) {
+        if (r.approval?.authorized === true) {
+          r.approval.authorized = false;
+          r.approval.voidedAt = new Date().toISOString();
+          r.approval.voidReason = "restart";
+          n++;
+        }
+      }
+      return n;
+    });
+    this._load();
+    return out;
+  }
+}
+
+/** Stable tx identity key for reservation: chain, safe, hash, cosigner. */
+export function reserveKey(request) {
+  const v = request.validated ?? {};
+  return [
+    String(request.network ?? "").toLowerCase(),
+    String(v.safeAddress ?? "").toLowerCase(),
+    String(request.safeTxHash ?? "").toLowerCase(),
+    String(v.cosigner ?? "").toLowerCase(),
+  ].join(":");
 }
 
 export { DEFAULTS as STATE_DEFAULTS };

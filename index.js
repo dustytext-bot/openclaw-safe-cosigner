@@ -95,8 +95,45 @@ export default definePluginEntry({
         warn(`cosign-gate: signer init failed: ${err?.message}`);
       }
     }
-    const voided = stateStore.voidAllAuthorizedApprovals();
-    if (voided > 0) log(`cosign-gate: voided ${voided} authorized approval(s) on boot — restart never resurrects approval`);
+    stateStore
+      .voidAllAuthorizedApprovals()
+      .then((voided) => {
+        if (voided > 0) log(`cosign-gate: voided ${voided} authorized approval(s) on boot — restart never resurrects approval`);
+      })
+      .catch((err) => warn(`cosign-gate: boot approval-voiding failed: ${err?.message}`));
+    // Boot reconciliation: for ambiguous signed/uncertain requests, mark
+    // submitted ONLY when this co-signer's confirmation is service-visible.
+    // Read-only verification; never authorizes another signature.
+    stateStore
+      .listActive()
+      .then((active) => null) // warm read
+      .catch(() => null);
+    (async () => {
+      try {
+        const all = stateStore.findBySafeTxHash("");
+        void all;
+        const requests = JSON.parse(readFileSync(join(pluginDir, "state.json"), "utf8")).requests ?? {};
+        for (const r of Object.values(requests)) {
+          if (!["signed", "uncertain"].includes(r.state)) continue;
+          try {
+            const out = await stateStore.reconcileSubmitted(r.requestId, async (hash, cosigner) => {
+              try {
+                const tx = await getMultisigTransaction(serviceUrl(r.network), hash);
+                const confirmers = (tx.confirmations ?? []).map((c) => String(c.owner).toLowerCase());
+                return confirmers.includes(String(cosigner).toLowerCase());
+              } catch {
+                return false; // service unreachable: not reconciled; stays ambiguous by design
+              }
+            });
+            if (out?.reconciled) log(`cosign-gate: reconciled ${r.requestId} -> submitted (cosigner confirmation service-visible)`);
+          } catch (err) {
+            warn(`cosign-gate: reconcile ${r.requestId} failed: ${err?.message}`);
+          }
+        }
+      } catch (err) {
+        warn(`cosign-gate: boot reconciliation failed: ${err?.message}`);
+      }
+    })();
     loadSigner();
 
     const fail = (message) => ({ content: [{ type: "text", text: message }], details: { error: true } });
@@ -334,13 +371,32 @@ export default definePluginEntry({
         }
         if (r.state === "submitted") return fail(`Request ${requestId} already submitted.`);
 
-        // Atomic one-time authorization consumption (approval.authorized=true was set
-        // by the verified allow-once resolution; consumption clears it in one write).
+        // Atomic one-time authorization consumption + transaction reservation
+        // (locked, disk-truth). Reservation persists across ambiguous outcomes.
         let request;
         try {
-          request = stateStore.consumeApproval(requestId);
+          request = await stateStore.consumeApproval(requestId);
         } catch (err) {
           return fail(`Signing blocked: ${err?.message}`);
+        }
+
+        // Pre-sign revalidation: fresh nonce/owners/threshold/co-signer
+        // membership/valid prior confirmation against the approved policy.
+        // Definite failures leave the reservation in place (no further
+        // authority can be spent); uncertain outcomes keep it too.
+        try {
+          await revalidateBeforeSigning(request);
+        } catch (err) {
+          const definite = err?.code === "COSIGN_REVALIDATE_DEFINITE";
+          stateStore.update(requestId, {
+            state: definite ? "validation_failed" : "uncertain",
+            error: { reason: "pre-sign-revalidation", definite, message: String(err?.message ?? "").slice(0, 300) },
+          });
+          return fail(
+            (definite ? "Pre-sign revalidation rejected the transaction (definite): " : "Pre-sign revalidation uncertain: ") +
+              String(err?.message ?? "").slice(0, 200) +
+              " Fresh validation and approval required for any new attempt.",
+          );
         }
 
         // Recheck binding exactly as approved; reject mutation/substitution.
@@ -482,22 +538,78 @@ export default definePluginEntry({
         log(`cosign-gate: resolution ${decision} for ${requestId}`);
         const approval = r.approval ?? {};
         if (decision === "allow-once") {
-          if (approval.voidReason === "restart") {
-            warn("cosign-gate: ignoring allow decision on restart-voided request; flow must be restarted");
-            return;
+          try {
+            // Locked, disk-truth grant. Refuses consumed/cancelled/expired/
+            // restart-voided/already-resolved approvals and requests whose
+            // analysis is still running. On refusal, the user must start a
+            // fresh flow (fresh validation + fresh card).
+            await stateStore.approveOnce(requestId);
+          } catch (err) {
+            warn(`cosign-gate: allow-once refused for ${requestId}: ${err?.message}`);
           }
-          stateStore.update(requestId, {
-            approval: { ...approval, authorized: true, decision, authorizedAt: Date.now(), expiresAt: Date.now() + 10 * 60_000 },
-          });
         } else {
           // deny | timeout | cancelled — bookkeeping only; never signs.
-          stateStore.update(requestId, {
-            state: decision === "deny" ? "rejected" : decision === "cancelled" ? "cancelled" : "expired",
-            approval: { ...approval, authorized: false, decision },
-          });
+          await stateStore.refuseResolution(requestId, decision);
         }
       } catch (err) {
         warn(`cosign-gate: onResolution error: ${err?.message}`);
+      }
+    }
+
+    /**
+     * Pre-sign revalidation against current chain + service state.
+     * Checks: proposal not executed/cancelled, safe address match, at least
+     * one OTHER owner's valid prior confirmation, threshold still 2-of-3,
+     * co-signer still an owner, nonce still current. Definite rejections
+     * carry code COSIGN_REVALIDATE_DEFINITE; other errors are uncertain.
+     */
+    async function revalidateBeforeSigning(request) {
+      const v = request.validated;
+      let proposal;
+      try {
+        proposal = await getMultisigTransaction(serviceUrl(request.network), request.safeTxHash);
+      } catch (err) {
+        const e = new Error(`service lookup failed: ${String(err?.message ?? err).slice(0, 120)}`);
+        e.code = "COSIGN_REVALIDATE_DEFINITE";
+        throw e;
+      }
+      const failDefinite = (msg) => {
+        const e = new Error(msg);
+        e.code = "COSIGN_REVALIDATE_DEFINITE";
+        return e;
+      };
+      if (proposal.isExecuted) throw failDefinite("proposal already executed on-chain");
+      if (proposal.isCancelled) throw failDefinite("proposal cancelled");
+      if (String(proposal.safe).toLowerCase() !== String(v.safeAddress).toLowerCase()) {
+        throw failDefinite("service safe address differs from validated record");
+      }
+      const confirmers = (proposal.confirmations ?? []).map((c) => String(c.owner).toLowerCase());
+      const cosigner = String(v.cosigner).toLowerCase();
+      const external = confirmers.filter((a) => (v.otherOwners ?? []).map((o) => o.toLowerCase()).includes(a));
+      if (external.length === 0) {
+        throw failDefinite("no valid prior confirmation from another owner");
+      }
+      try {
+        const provider = new ethers.JsonRpcProvider(rpcUrl(request.network));
+        const safe = new ethers.Contract(v.safeAddress, [
+          "function getThreshold() view returns (uint256)",
+          "function getOwners() view returns (address[])",
+          "function nonce() view returns (uint256)",
+        ], provider);
+        const [threshold, owners, onChainNonce] = await Promise.all([safe.getThreshold(), safe.getOwners(), safe.nonce()]);
+        const ownerList = owners.map((a) => String(a).toLowerCase());
+        if (threshold !== 2n || ownerList.length !== 3) {
+          throw failDefinite(`safe configuration changed: threshold=${threshold}, owners=${ownerList.length}; 2-of-3 required`);
+        }
+        if (!ownerList.includes(cosigner)) {
+          throw failDefinite("co-signer no longer an owner of this Safe");
+        }
+        if (BigInt(v.tx.nonce) < onChainNonce) {
+          throw failDefinite(`nonce stale: proposal nonce ${v.tx.nonce} < safe nonce ${onChainNonce}`);
+        }
+      } catch (err) {
+        if (err?.code === "COSIGN_REVALIDATE_DEFINITE") throw err;
+        throw new Error(`on-chain revalidation unavailable: ${String(err?.message ?? err).slice(0, 120)}`); // uncertain: RPC failure is not a definite rejection
       }
     }
 
