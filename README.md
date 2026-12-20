@@ -92,6 +92,57 @@ card, and it can never rewrite validated facts.
 (approved-once, deny/timeout/cancel, override-block, late-analysis immutability,
 concurrent-once, fail-closed). No real funds; mock adapters and local fixtures.
 
+## Runtime requirements — what the underlying stack needs
+
+Everything runs on standard EVM/Ethereum infrastructure; nothing exotic or
+device-specific is required for the software path.
+
+### Runtime
+- **Node.js ≥ 20** (built and tested on Node v24); ESM (`"type": "module"`).
+- An OpenClaw gateway (verified on **2026.10.5**) with the plugin system
+  (`plugins.load.paths`) and the `before_tool_call` typed hook API.
+- Outbound HTTPS to (all plain reads/posts of JSON, no API keys):
+  - Safe Transaction Service for your chain —
+    `https://safe-transaction-<network>.safe.global` (proposal lookup + signature confirmation)
+  - An EVM JSON-RPC endpoint for on-chain reads (Safe owners/threshold/version/nonce).
+    Defaults per network are built in; override any of them via
+    `rpcOverrides` (`sepolia`, `base`, `mainnet`) or `COSIGN_RPC_<NETWORK>` env.
+- No database: state is a JSON file with atomic rename semantics
+  (`state.json` next to the entry).
+
+### Signing
+- **Any Ethereum private key** (secp256k1) that is an owner of the target Safe.
+  The plugin consumes it as `COSIGN_SIGNING_KEY` (gateway env, typically from
+  the secret system) or a `0600` restricted key file (`signingKeyFile`).
+- Signature scheme: EIP-712 `SafeTx` digest signed directly (Safe's EOA
+  convention, 65-byte r/s/v). The digest is always recomputed locally from
+  validated fields; nothing external dictates the bytes to sign.
+- The key's ledger address must be registered as an owner (2-of-3 shape:
+  threshold 2, three owners) before any proposal will validate.
+
+### Executing fully-signed transactions (optional, demo harness only)
+Executing is NOT part of the plugin. If you want the finished proof —
+broadcasting the fully-signed Safe transaction — the demo harness
+(`demo/harness-exec.js`) additionally uses:
+- `@safe-global/protocol-kit` (Safe SDK for execution simulation/submission)
+- `@safe-global/api-kit` (signature fetching)
+- An RPC endpoint with sufficient gas funding in the **executor** key (the
+  executor does not need to be an owner; it pays gas only).
+
+The plugin itself depends only on:
+- **`ethers` v6** (key handling, EIP-712 hashing, address/recovery math)
+- OpenClaw's `openclaw/plugin-sdk/*` (provided by the host runtime; aliased
+  automatically by the gateway loader)
+- Safe Transaction Service + an EVM RPC over plain HTTPS (no SDK, no API key)
+
+`@safe-global/api-kit` and `@safe-global/protocol-kit` are declared for the
+demo harness; the co-sign flow runs without them.
+
+### Chain coverage
+Ships with Base, Sepolia, and Ethereum mainnet TX-service endpoints. Add a
+network by extending `src/networks.js` with its chainId + service URL —
+no other code changes needed.
+
 ## Troubleshooting (gotchas hit during live bring-up, 2026-12-19)
 
 These were real failures observed installing this plugin on OpenClaw 2026.10.5.
