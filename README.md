@@ -92,6 +92,51 @@ card, and it can never rewrite validated facts.
 (approved-once, deny/timeout/cancel, override-block, late-analysis immutability,
 concurrent-once, fail-closed). No real funds; mock adapters and local fixtures.
 
+## Troubleshooting (gotchas hit during live bring-up, 2026-12-19)
+
+These were real failures observed installing this plugin on OpenClaw 2026.10.5.
+
+1. **`TypeError: Invalid URL` at register; plugin shows "enabled" but zero tools.**
+   Gateway's tool surface comes from the plugin's `register()` call — if that
+   crashes, the plugin still lists as enabled (load succeeded) but exposes
+   nothing. Symptom: agent sees no `cosign_*` tools; `openclaw plugins doctor --json`
+   shows `failurePhase: "register"`. Cause: resolving paths via
+   `fileURLToPath(new URL(import.meta.url))` — the gateway loader shapes module
+   URLs differently. Fix: derive paths from `api.source` (the gateway's own
+   authoritative source path), never from `import.meta.url` gymnastics.
+
+2. **`Error: hook registration missing name`; warning "api.registerHook
+   registrations for it are not invoked".**
+   `before_tool_call` is dispatched by the typed hook runner:
+   `api.registerHook(...)` for that event is BOTH ignored and malformed in a
+   way that crashes register. Fix: use `api.on("before_tool_call", handler,
+   { matcher: [...], priority })` — the typed hook API (matcher honored).
+
+3. **Tools visible but approval card never appears; execute hangs.**
+   If tool names were added to an agent's policy (`tools.alsoAllow` in the
+   agent settings) *before* the plugin's typed hook was live in the registry,
+   the assembled surface keeps tool definitions without hook wiring. Fix:
+   apply config/tool grant, load plugin, then **restart the gateway** so tools
+   are assembled from the plugin record with the hook attached. Failure mode:
+   run freezes after `cosign_execute`; plugin `state.json` shows
+   `approval: null` (hook never fired) and no card is delivered.
+
+4. **SafeApiKit v5 `getTransaction` fails against the public TX service.**
+   api-kit v5 requires a developer API key for its default endpoint and does
+   not handle custom `txServiceUrl` paths as expected (Not Found). Fix: this
+   plugin ships a direct REST client (`src/rest.js`) against the documented
+   TX-service endpoints; the api-kit dependency is no longer used for lookups
+   or confirmations.
+
+5. **Default Sepolia RPC silently hangs on Safe reads.** Configure a responsive
+   endpoint per network via `rpcOverrides` (e.g.
+   `{"sepolia":"https://ethereum-sepolia-rpc.publicnode.com"}`).
+
+Diagnostic levers:
+- `openclaw plugins doctor --json` — shows `register` failures verbatim
+- `~/.openclaw/plugins/cosign-gate/state.json` — per-request state machine
+  (state, approval object, signature, submission)
+
 ## Not included (deliberately)
 
 - No proposal creation, execution, UserOperations, owner changes, arbitrary
