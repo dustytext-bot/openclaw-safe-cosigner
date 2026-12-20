@@ -370,107 +370,21 @@ export default definePluginEntry({
 
         // Atomic one-time authorization consumption + transaction reservation
         // (locked, disk-truth). Reservation persists across ambiguous outcomes.
-        let request;
+        // Grant-driven / agent-driven shared pipeline (does consume ->
+        // revalidation -> sign -> confirm submission). The gate hook still
+        // always ran BEFORE this tool body; here we drive the pipeline with
+        // the authorization that the hook's onResolution recorded.
+        if (!r.approval) {
+          return fail(`No approval slot for ${requestId}; the gate hook must run first.`);
+        }
+        let pipeline;
         try {
-          request = await stateStore.consumeApproval(requestId);
+          pipeline = await runExecutePipeline(requestId);
         } catch (err) {
-          return fail(`Signing blocked: ${err?.message}`);
+          return fail(String(err?.message ?? err).slice(0, 300));
         }
-
-        // Pre-sign revalidation: fresh nonce/owners/threshold/co-signer
-        // membership/valid prior confirmation against the approved policy.
-        // Definite failures leave the reservation in place (no further
-        // authority can be spent); uncertain outcomes keep it too.
-        try {
-          await revalidateBeforeSigning(request);
-        } catch (err) {
-          const definite = err?.code === "COSIGN_REVALIDATE_DEFINITE";
-          stateStore.update(requestId, {
-            state: definite ? "validation_failed" : "uncertain",
-            error: { reason: "pre-sign-revalidation", definite, message: String(err?.message ?? "").slice(0, 300) },
-          });
-          return fail(
-            (definite ? "Pre-sign revalidation rejected the transaction (definite): " : "Pre-sign revalidation uncertain: ") +
-              String(err?.message ?? "").slice(0, 200) +
-              " Fresh validation and approval required for any new attempt.",
-          );
-        }
-
-        // Recheck binding exactly as approved; reject mutation/substitution.
-        const v = request.validated;
-        const requestRef = `${request.network}:${request.safeTxHash}`;
-        const approval = request.approval;
-        if (approval.boundHash !== requestRef) return fail("Signing blocked: approval binding mismatch.");
-        if (approval.configVersion !== request.configVersion) return fail("Signing blocked: configuration changed since approval.");
-        if (v.safeTxHash !== request.safeTxHash) return fail("Signing blocked: validated record mutated after approval.");
-
-        stateStore.update(requestId, { state: "signing" });
-
-        try {
-          const signingRequest = {
-            safeAddress: v.safeAddress,
-            chainId: v.chainId,
-            safeTxHash: request.safeTxHash,
-            message: v.tx,
-          };
-          const authorization = {
-            kind: "cosign-gate-approved-execution",
-            requestId,
-            requestRef: request.safeTxHash, // hash is the exact immutable binding the adapters verify
-            configVersion: request.configVersion,
-          };
-          const { signature, signedBy, mock } = await signWithSigner(signingRequest, authorization);
-          if (String(signedBy).toLowerCase() !== String(v.cosigner).toLowerCase()) {
-            throw new SignerError(`identity-mismatch: signed by ${signedBy}, expected ${v.cosigner}`);
-          }
-          if (mock) warn("cosign-gate: MOCK signature produced (demo only, not on-chain valid)");
-          stateStore.update(requestId, { state: "signed", signature: { at: new Date().toISOString(), mock: !!mock } });
-
-          // Submission = CONFIRMATION only; never execution.
-          try {
-            const submitted = await submitConfirmation({
-              network: request.network,
-              serviceUrl: serviceUrl(request.network),
-              safeTxHash: request.safeTxHash,
-              signature,
-              cosignerAddress: v.cosigner,
-            });
-            let verified = null;
-            try {
-              verified = await verifySubmitted({
-                network: request.network,
-                serviceUrl: serviceUrl(request.network),
-                safeTxHash: request.safeTxHash,
-                cosignerAddress: v.cosigner,
-                otherOwners: v.otherOwners,
-              });
-            } catch (err) {
-              warn(`cosign-gate: post-submit verification pending: ${err?.message}`);
-            }
-            stateStore.update(requestId, { state: "submitted", submission: { submitted: true, ...submitted, verified } });
-            return ok(
-              `Co-signed and confirmation submitted. Request: ${requestId}\nTransaction: ${request.safeTxHash}\n` +
-                `Verification: ${JSON.stringify(verified ?? "pending service refresh")}\n` +
-                `This was a co-signature ONLY — this plugin never executes the transaction.`,
-            );
-          } catch (submitErr) {
-            stateStore.update(requestId, {
-              state: "uncertain",
-              submission: { error: String(submitErr?.message ?? "").slice(0, 300), at: new Date().toISOString(), retainedSignature: true },
-            });
-            return ok(
-              `Co-signature PRODUCED but submission failed. Signature retained for later resubmission; ` +
-                `no automatic retry. Detail: ${String(submitErr?.message ?? "").slice(0, 200)}`,
-            );
-          }
-        } catch (signErr) {
-          stateStore.update(requestId, {
-            state: "failed",
-            error: { reason: "signing", message: String(signErr?.message ?? "").slice(0, 300) },
-          });
-          throw new Error(`Signing failed: ${String(signErr?.message ?? "").slice(0, 200)}. No automatic retry.`);
-        }
-      },
+        if (pipeline.blocked) return fail(pipeline.blocked);
+        return pipeline.result;      },
     }));
 
     // ---------------- before_tool_call gate (typed hook via api.on) ----------------
@@ -492,6 +406,13 @@ export default definePluginEntry({
             return { block: true, blockReason: `request ${r.state}` };
           }
           if (r.state === "submitted") return { block: true, blockReason: "request already submitted" };
+
+          // Never re-present a card for an approval that is resolved, consumed, or voided.
+          const priorApproval = r.approval;
+          if (priorApproval && (priorApproval.decision || priorApproval.consumedAt || priorApproval.voidReason)) {
+            const why = priorApproval.consumedAt ? "already consumed" : priorApproval.voidReason ? `voided (${priorApproval.voidReason})` : `already resolved (${priorApproval.decision})`;
+            return { block: true, blockReason: `approval ${why}; request and resolve a fresh approval for any new attempt` };
+          }
 
           if (!r.approval) {
             stateStore.update(requestId, {
@@ -543,6 +464,18 @@ export default definePluginEntry({
             await stateStore.approveOnce(requestId);
           } catch (err) {
             warn(`cosign-gate: allow-once refused for ${requestId}: ${err?.message}`);
+            return;
+          }
+          // GRANT-DRIVEN PIPELINE: consume -> revalidate -> sign -> submit
+          // immediately, independent of the (possibly dead/retried) agent run.
+          // The gate hook already fired for the tool call that created this
+          // approval; consumption here uses the authorized grant exactly once.
+          try {
+            const pipeline = await runExecutePipeline(requestId);
+            if (pipeline.blocked) warn(`cosign-gate: grant-driven pipeline blocked: ${pipeline.blocked}`);
+            else log(`cosign-gate: grant-driven pipeline completed for ${requestId}`);
+          } catch (err) {
+            warn(`cosign-gate: grant-driven pipeline error for ${requestId}: ${String(err?.message ?? err).slice(0, 200)}`);
           }
         } else {
           // deny | timeout | cancelled — bookkeeping only; never signs.
@@ -608,6 +541,116 @@ export default definePluginEntry({
         if (err?.code === "COSIGN_REVALIDATE_DEFINITE") throw err;
         throw new Error(`on-chain revalidation unavailable: ${String(err?.message ?? err).slice(0, 120)}`); // uncertain: RPC failure is not a definite rejection
       }
+    }
+
+    /**
+     * Shared execute pipeline, driven two ways:
+     *  a) the gated cosign_execute tool (agent-run path),
+     *  b) directly from onResolution after a verified allow-once grant
+     *     (grant-driven path) - so a dead/retried agent run can never orphan an authorization.
+     * Returns { blocked?, result? }.
+     */
+    async function runExecutePipeline(requestId) {
+let request;
+try {
+  request = await stateStore.consumeApproval(requestId);
+} catch (err) {
+  return fail(`Signing blocked: ${err?.message}`);
+}
+
+// Pre-sign revalidation: fresh nonce/owners/threshold/co-signer
+// membership/valid prior confirmation against the approved policy.
+// Definite failures leave the reservation in place (no further
+// authority can be spent); uncertain outcomes keep it too.
+try {
+  await revalidateBeforeSigning(request);
+} catch (err) {
+  const definite = err?.code === "COSIGN_REVALIDATE_DEFINITE";
+  stateStore.update(requestId, {
+    state: definite ? "validation_failed" : "uncertain",
+    error: { reason: "pre-sign-revalidation", definite, message: String(err?.message ?? "").slice(0, 300) },
+  });
+  return fail(
+    (definite ? "Pre-sign revalidation rejected the transaction (definite): " : "Pre-sign revalidation uncertain: ") +
+      String(err?.message ?? "").slice(0, 200) +
+      " Fresh validation and approval required for any new attempt.",
+  );
+}
+
+// Recheck binding exactly as approved; reject mutation/substitution.
+const v = request.validated;
+const requestRef = `${request.network}:${request.safeTxHash}`;
+const approval = request.approval;
+if (approval.boundHash !== requestRef) return fail("Signing blocked: approval binding mismatch.");
+if (approval.configVersion !== request.configVersion) return fail("Signing blocked: configuration changed since approval.");
+if (v.safeTxHash !== request.safeTxHash) return fail("Signing blocked: validated record mutated after approval.");
+
+stateStore.update(requestId, { state: "signing" });
+
+try {
+  const signingRequest = {
+    safeAddress: v.safeAddress,
+    chainId: v.chainId,
+    safeTxHash: request.safeTxHash,
+    message: v.tx,
+  };
+  const authorization = {
+    kind: "cosign-gate-approved-execution",
+    requestId,
+    requestRef: request.safeTxHash, // hash is the exact immutable binding the adapters verify
+    configVersion: request.configVersion,
+  };
+  const { signature, signedBy, mock } = await signWithSigner(signingRequest, authorization);
+  if (String(signedBy).toLowerCase() !== String(v.cosigner).toLowerCase()) {
+    throw new SignerError(`identity-mismatch: signed by ${signedBy}, expected ${v.cosigner}`);
+  }
+  if (mock) warn("cosign-gate: MOCK signature produced (demo only, not on-chain valid)");
+  stateStore.update(requestId, { state: "signed", signature: { at: new Date().toISOString(), mock: !!mock } });
+
+  // Submission = CONFIRMATION only; never execution.
+  try {
+    const submitted = await submitConfirmation({
+      network: request.network,
+      serviceUrl: serviceUrl(request.network),
+      safeTxHash: request.safeTxHash,
+      signature,
+      cosignerAddress: v.cosigner,
+    });
+    let verified = null;
+    try {
+      verified = await verifySubmitted({
+        network: request.network,
+        serviceUrl: serviceUrl(request.network),
+        safeTxHash: request.safeTxHash,
+        cosignerAddress: v.cosigner,
+        otherOwners: v.otherOwners,
+      });
+    } catch (err) {
+      warn(`cosign-gate: post-submit verification pending: ${err?.message}`);
+    }
+    stateStore.update(requestId, { state: "submitted", submission: { submitted: true, ...submitted, verified } });
+    return ok(
+      `Co-signed and confirmation submitted. Request: ${requestId}\nTransaction: ${request.safeTxHash}\n` +
+        `Verification: ${JSON.stringify(verified ?? "pending service refresh")}\n` +
+        `This was a co-signature ONLY — this plugin never executes the transaction.`,
+    );
+  } catch (submitErr) {
+    stateStore.update(requestId, {
+      state: "uncertain",
+      submission: { error: String(submitErr?.message ?? "").slice(0, 300), at: new Date().toISOString(), retainedSignature: true },
+    });
+    return ok(
+      `Co-signature PRODUCED but submission failed. Signature retained for later resubmission; ` +
+        `no automatic retry. Detail: ${String(submitErr?.message ?? "").slice(0, 200)}`,
+    );
+  }
+} catch (signErr) {
+  stateStore.update(requestId, {
+    state: "failed",
+    error: { reason: "signing", message: String(signErr?.message ?? "").slice(0, 300) },
+  });
+  throw new Error(`Signing failed: ${String(signErr?.message ?? "").slice(0, 200)}. No automatic retry.`);
+}
     }
 
     /** Authoritative card: generated in CODE from VALIDATED fields only. */
