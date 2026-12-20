@@ -92,6 +92,55 @@ card, and it can never rewrite validated facts.
 (approved-once, deny/timeout/cancel, override-block, late-analysis immutability,
 concurrent-once, fail-closed). No real funds; mock adapters and local fixtures.
 
+## Tool exposure & approval — what installers need to know (important)
+
+OpenClaw gates plugin tool surfaces per agent, and **plugin tools are not
+guaranteed to be model-visible for your agent out of the box** — visibility
+depends on your gateway's tool policy for that agent (`tools.allow` /
+`tools.alsoAllow` / deny lists, default-deny setups, etc.).
+
+Practical checklist after registration:
+
+1. Check what your agent can see. In a session with your agent, ask it which
+   tools it has (or query your gateway's tool list). If `cosign_request`,
+   `cosign_status`, `cosign_cancel`, `cosign_signer_info`, and `cosign_execute`
+   are NOT visible, add their names to the agent's tool allow-list.
+
+2. On the reference installation we validated (OpenClaw 2026.10.5), the
+   `main` agent ran with a default-deny tool posture, so the tools were made
+   visible by adding to `agents.entries.main.tools.alsoAllow`:
+
+   ```json5
+   {
+     // per-agent tool policy
+     tools: {
+       alsoAllow: [
+         "cosign_request", "cosign_status", "cosign_cancel",
+         "cosign_signer_info", "cosign_execute"
+       ]
+     }
+   }
+   ```
+
+   Then restart the gateway so the agent's tool surface is re-assembled with
+   the plugin's approval hook attached (see Troubleshooting #3 — a config
+   change alone is not enough if the plugin's hook registered after the
+   surface was built).
+
+3. If you use a different agent for Telegram, apply the same tool policy for
+   its agent id, or confirm your gateway's default already admits
+   plugin-provided tools.
+
+4. **Approval actions from Telegram**: being able to CALL the tools is separate
+   from being able to RESOLVE the approval card. The official approve/deny card
+   routes to configured `approvals.plugin.targets` and requires the Telegram
+   approver list (numeric Telegram user IDs) — see INSTALL-CONFIG.md section 2.
+   If nothing can resolve the card, plugin approvals fail closed (blocked).
+
+Net effect: with a default-deny agent, yes — you'll likely need to explicitly
+allow the five tool names, then restart. With a permissive posture the tools
+may already be visible; check before assuming.
+
 ## Runtime requirements — what the underlying stack needs
 
 Everything runs on standard EVM/Ethereum infrastructure; nothing exotic or
