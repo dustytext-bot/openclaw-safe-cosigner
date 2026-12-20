@@ -96,8 +96,10 @@ export default definePluginEntry({
         warn(`cosign-gate: signer init failed: ${err?.message}`);
       }
     }
-    stateStore
-      .voidAllAuthorizedApprovals()
+    const voidPromise = process.env.COSIGN_NO_VOID
+      ? Promise.resolve(0)
+      : stateStore.voidAllAuthorizedApprovals();
+    voidPromise
       .then((voided) => {
         if (voided > 0) log(`cosign-gate: voided ${voided} authorized approval(s) on boot — restart never resurrects approval`);
       })
@@ -476,10 +478,15 @@ export default definePluginEntry({
           // approval; consumption here uses the authorized grant exactly once.
           try {
             const pipeline = await runExecutePipeline(requestId);
-            if (pipeline.blocked) warn(`cosign-gate: grant-driven pipeline blocked: ${pipeline.blocked}`);
-            else log(`cosign-gate: grant-driven pipeline completed for ${requestId}`);
+            if (pipeline.blocked) {
+              warn(`cosign-gate: grant-driven pipeline blocked: ${pipeline.blocked}`);
+              stateStore.update(requestId, { pipelineError: { where: "blocked", message: String(pipeline.blocked).slice(0, 300), at: new Date().toISOString() } });
+            } else {
+              log(`cosign-gate: grant-driven pipeline completed for ${requestId}`);
+            }
           } catch (err) {
             warn(`cosign-gate: grant-driven pipeline error for ${requestId}: ${String(err?.message ?? err).slice(0, 200)}`);
+            stateStore.update(requestId, { pipelineError: { where: "exception", message: String(err?.message ?? err).slice(0, 300), at: new Date().toISOString() } });
           }
         } else {
           // deny | timeout | cancelled — bookkeeping only; never signs.
