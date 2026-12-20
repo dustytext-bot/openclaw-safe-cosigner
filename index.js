@@ -407,9 +407,13 @@ export default definePluginEntry({
           }
           if (r.state === "submitted") return { block: true, blockReason: "request already submitted" };
 
-          // Never re-present a card for an approval that is resolved, consumed, or voided.
+          // Never re-present a card for an approval that is resolved, consumed, or voided
+          // — EXCEPT the live granted-but-unconsumed case, which must flow through
+          // (consume is atomic; the pipeline uses exactly this authorization).
           const priorApproval = r.approval;
-          if (priorApproval && (priorApproval.decision || priorApproval.consumedAt || priorApproval.voidReason)) {
+          const grantLive = priorApproval && priorApproval.decision === "allow-once" && priorApproval.authorized === true &&
+            !priorApproval.consumedAt && !priorApproval.voidReason;
+          if (!grantLive && priorApproval && (priorApproval.decision || priorApproval.consumedAt || priorApproval.voidReason)) {
             const why = priorApproval.consumedAt ? "already consumed" : priorApproval.voidReason ? `voided (${priorApproval.voidReason})` : `already resolved (${priorApproval.decision})`;
             return { block: true, blockReason: `approval ${why}; request and resolve a fresh approval for any new attempt` };
           }
