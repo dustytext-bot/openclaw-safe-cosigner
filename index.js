@@ -420,8 +420,8 @@ export default definePluginEntry({
       },
     }));
 
-    // ---------------- before_tool_call gate ----------------
-    api.registerHook(
+    // ---------------- before_tool_call gate (typed hook via api.on) ----------------
+    api.on(
       "before_tool_call",
       async (event, ctx) => {
         if (event?.toolName !== GATED_TOOL) return; // belt-and-braces with matcher
