@@ -16,7 +16,6 @@ import { submitConfirmation, verifySubmitted } from "./src/submit.js";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 
 const PLUGIN_ID = "cosign-gate";
 const GATED_TOOL = "cosign_execute";
@@ -36,7 +35,10 @@ export default definePluginEntry({
     const warn = (m) => {
       try { api.logger?.warn?.(m); } catch { console.warn(m); }
     };
-    const pluginDir = dirname(fileURLToPath(new URL(import.meta.url).pathname));
+    // Robust plugin dir resolution: trust the API's source path (gateway loader
+    // shapes import.meta.url in ways plain `new URL()` rejects).
+    const apiSource = typeof api.source === "string" ? api.source : "";
+    const pluginDir = apiSource ? dirname(apiSource) : process.cwd();
     const stateStore = new StateStore(join(pluginDir, "state.json"), log);
 
     // ---- configuration (derived; optional admin-only overrides, never agent-writable) ----
