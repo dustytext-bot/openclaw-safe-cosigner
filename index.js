@@ -104,10 +104,6 @@ export default definePluginEntry({
     // Boot reconciliation: for ambiguous signed/uncertain requests, mark
     // submitted ONLY when this co-signer's confirmation is service-visible.
     // Read-only verification; never authorizes another signature.
-    stateStore
-      .listActive()
-      .then((active) => null) // warm read
-      .catch(() => null);
     (async () => {
       try {
         const all = stateStore.findBySafeTxHash("");
