@@ -1,8 +1,8 @@
 {
   "id": "cosign-gate",
-  "name": "Cosign Gate",
+  "name": "OpenClaw Safe Co-Signer",
   "version": "0.1.1",
-  "description": "Remote Safe co-signature plugin with code-enforced Telegram approval. Co-signs existing Safe proposals after deterministic validation and an official allow-once approval. Never executes transactions.",
+  "description": "Review and remotely approve Safe co-signatures through OpenClaw, using your own software or hardware signer.",
   "kind": "tool",
   "contracts": {
     "tools": [

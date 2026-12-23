@@ -16,3 +16,5 @@
 - Category slug migrated to the 2026.12.21 registry taxonomy: `tools` was a legacy
   slug (accepted by the local 2026.10.5 inspector but rejected at publish);
   `finance-payments` is the accurate current-taxonomy slug
+- Human-facing name unified: "OpenClaw Safe Co-Signer" (registry package name
+  remains openclaw-safe-cosigner; plugin id remains cosign-gate)

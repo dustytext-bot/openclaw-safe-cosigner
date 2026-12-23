@@ -1,4 +1,6 @@
-# cosign-gate — Remote Safe Co-Signer
+# OpenClaw Safe Co-Signer
+
+**ClawHub package:** `openclaw-safe-cosigner` (publisher `snarflakes`) · **plugin id:** `cosign-gate` · install: `openclaw plugins install clawhub:openclaw-safe-cosigner`
 
 Code-enforced remote co-signature for existing Safe multisig proposals, approved
 once per transaction from Telegram. Standalone OpenClaw plugin. **Never creates,
