@@ -8,3 +8,8 @@
 - Signer adapter interface (software/mock; hardware extension seam)
 - Truthful terminal outcomes for duplicate/racing calls; pipeline failures persisted for diagnostics
 - Pre-sign revalidation; fail-closed on all error paths
+
+## 0.1.1 — registry scan fixes
+- Manifest: moved unsupported top-level keys (`entry`, `hooks`, `category`) out of openclaw.plugin.json
+  into documented fields (package.json openclaw.extensions/category); hook registration unchanged in code (api.on typed hook)
+- No behavior changes

@@ -1,10 +1,9 @@
 {
   "id": "cosign-gate",
   "name": "Cosign Gate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Remote Safe co-signature plugin with code-enforced Telegram approval. Co-signs existing Safe proposals after deterministic validation and an official allow-once approval. Never executes transactions.",
   "kind": "tool",
-  "entry": "index.js",
   "contracts": {
     "tools": [
       "cosign_request",
@@ -54,5 +53,7 @@
       }
     }
   },
-  "category": "tools"
+  "categories": [
+    "tools"
+  ]
 }

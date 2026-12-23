@@ -78,27 +78,27 @@ _none_
 
 | Metric                    | Value                                      |
 | ------------------------- | ------------------------------------------ |
-| Configured path           | npm:openclaw@2026.12.18                    |
+| Configured path           | npm:openclaw@2026.12.21-beta.2             |
 | Status                    | ok                                         |
-| Requested version         | latest                                     |
-| Resolved version          | 2026.12.18                                 |
-| Range eligibility version | 2026.12.18                                 |
+| Requested version         | 2026.12.21-beta.2                          |
+| Resolved version          | 2026.12.21-beta.2                          |
+| Range eligibility version | 2026.12.21                                 |
 | Source                    | npm:openclaw                               |
-| NPM dist-tag              | latest                                     |
+| NPM dist-tag              | -                                          |
 | Prepared cache            | hit                                        |
 | Compat registry           | -                                          |
 | Compat records            | 0                                          |
 | Compat status counts      | -                                          |
 | Record ids                | -                                          |
-| Hook registry             | dist/config-contracts-Br_MT9J1.d.ts        |
+| Hook registry             | dist/config-contracts-CGFArPxh.d.ts        |
 | Hook names                | 0                                          |
-| API builder               | dist/config-contracts-Br_MT9J1.d.ts        |
+| API builder               | dist/config-contracts-CGFArPxh.d.ts        |
 | API registrars            | 55                                         |
-| Captured registration     | dist/config-contracts-Br_MT9J1.d.ts        |
+| Captured registration     | dist/config-contracts-CGFArPxh.d.ts        |
 | Captured registrars       | 55                                         |
 | Package metadata          | package.json                               |
 | Plugin SDK exports        | 374                                        |
-| Manifest types            | dist/manifest-registry.types-COWg2jhf.d.ts |
+| Manifest types            | dist/manifest-registry.types-B5VDQhyZ.d.ts |
 | Manifest fields           | 0                                          |
 | Manifest contract fields  | 0                                          |
 
@@ -135,5 +135,5 @@ _none_
 | openclaw-safe-cosigner | seam-inventory         | log   | observed 1 hooks, 2 registrations, and 2 manifest contracts                           | hook:before_tool_call, registration:definePluginEntry, registration:registerTool, manifestContract:hooks, manifestContract:tools | -             |
 | openclaw-safe-cosigner | api-registrars-present | log   | all observed api.register* calls exist in the target OpenClaw plugin API builder      | registerTool                                                                                                                     | -             |
 | openclaw-safe-cosigner | sdk-exports-present    | log   | all observed plugin SDK imports exist in target OpenClaw package exports              | openclaw/plugin-sdk/plugin-entry                                                                                                 | -             |
-| openclaw-safe-cosigner | package-metadata       | log   | selected package metadata for plugin contract checks                                  | package.json, openclaw-safe-cosigner, version:0.1.0                                                                              | -             |
+| openclaw-safe-cosigner | package-metadata       | log   | selected package metadata for plugin contract checks                                  | package.json, openclaw-safe-cosigner, version:0.1.1                                                                              | -             |
 | openclaw-safe-cosigner | declarative-contracts  | log   | fixture declares manifest contracts that can be checked without executing plugin code | hooks, tools                                                                                                                     | -             |

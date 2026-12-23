@@ -1,20 +1,20 @@
 {
   "generatedAt": "deterministic",
   "targetOpenClaw": {
-    "configuredPath": "npm:openclaw@2026.12.18",
+    "configuredPath": "npm:openclaw@2026.12.21-beta.2",
     "searchedPaths": [
-      "npm:openclaw@2026.12.18"
+      "npm:openclaw@2026.12.21-beta.2"
     ],
     "status": "ok",
-    "version": "2026.12.18",
+    "version": "2026.12.21-beta.2",
     "compatRegistryPath": null,
     "compatRecordCount": 0,
     "compatRecords": [],
     "compatRecordStatuses": {},
-    "hookTypesPath": "dist/config-contracts-Br_MT9J1.d.ts",
+    "hookTypesPath": "dist/config-contracts-CGFArPxh.d.ts",
     "hookNameCount": 0,
     "hookNames": [],
-    "apiBuilderPath": "dist/config-contracts-Br_MT9J1.d.ts",
+    "apiBuilderPath": "dist/config-contracts-CGFArPxh.d.ts",
     "apiRegistrarCount": 55,
     "apiRegistrars": [
       "registerAgentEventSubscription",
@@ -73,7 +73,7 @@
       "registerWidgetPresenter",
       "registerWorkerProvider"
     ],
-    "capturedRegistrationPath": "dist/config-contracts-Br_MT9J1.d.ts",
+    "capturedRegistrationPath": "dist/config-contracts-CGFArPxh.d.ts",
     "capturedRegistrarCount": 55,
     "capturedRegistrars": [
       "registerAgentEventSubscription",
@@ -515,21 +515,21 @@
     "reservedSdkExports": [],
     "supportedFacadeSdkExports": [],
     "publicPluginOwnedSdkExports": [],
-    "manifestTypesPath": "dist/manifest-registry.types-COWg2jhf.d.ts",
+    "manifestTypesPath": "dist/manifest-registry.types-B5VDQhyZ.d.ts",
     "manifestFieldCount": 0,
     "manifestFields": [],
     "manifestContractFieldCount": 0,
     "manifestContractFields": [],
-    "requestedVersion": "latest",
-    "eligibilityVersion": "2026.12.18",
+    "requestedVersion": "2026.12.21-beta.2",
+    "eligibilityVersion": "2026.12.21",
     "source": {
       "type": "npm",
       "package": "openclaw",
       "registry": "https://registry.npmjs.org",
-      "distTag": "latest",
-      "tarball": "https://registry.npmjs.org/openclaw/-/openclaw-2026.12.18.tgz",
-      "integrity": "sha512-owbcqPP3Elnyk5Uj/aMMAKTKTv/LTa/18nzYGK5/JkrGpfICEGf4s/nQ2rUNOLBR1TnZj4I3izrLtJ63A4gOeA==",
-      "shasum": "9b10ea228139670b5b5c0e097ad9258ac557a219",
+      "distTag": null,
+      "tarball": "https://registry.npmjs.org/openclaw/-/openclaw-2026.12.21-beta.2.tgz",
+      "integrity": "sha512-A2R28z5kFyN6da8H1MHJM/SqzpaYmjxnzEnJhNKiqrO9n/H25WSQ8xMakhkQwsSoT9uKy1sTNqHJE8+vPWPhKQ==",
+      "shasum": "3d98a3f08962f94967dcf85db719164d95dfc19c",
       "repository": {
         "url": "git+https://github.com/openclaw/openclaw.git",
         "type": "git"
@@ -537,7 +537,7 @@
     },
     "cache": {
       "hit": true,
-      "key": "2026.12.18-6859ab6a6846"
+      "key": "2026.12.21-beta.2-ea09d5af0fce"
     }
   },
   "status": "pass",
@@ -633,13 +633,12 @@
           "path": "openclaw.plugin.json",
           "id": "cosign-gate",
           "name": "Cosign Gate",
-          "version": "0.1.0",
+          "version": "0.1.1",
           "keys": [
             "categories",
             "configSchema",
             "contracts",
             "description",
-            "entry",
             "id",
             "kind",
             "name",
@@ -658,7 +657,7 @@
       "package": {
         "path": "package.json",
         "name": "openclaw-safe-cosigner",
-        "version": "0.1.0",
+        "version": "0.1.1",
         "type": "module",
         "main": "index.js",
         "npmPack": {
@@ -678,10 +677,10 @@
         ],
         "optionalDependencies": [],
         "openclaw": {
-          "extensions": [],
-          "runtimeExtensions": [
+          "extensions": [
             "index.js"
           ],
+          "runtimeExtensions": [],
           "setupEntry": null,
           "runtimeSetupEntry": null,
           "compatPluginApi": ">=2026.3.24-beta.2",
@@ -692,7 +691,7 @@
           "unsupportedMetadata": [],
           "entrypoints": [
             {
-              "kind": "runtimeExtension",
+              "kind": "extension",
               "specifier": "index.js",
               "relativePath": "index.js",
               "exists": true,
@@ -705,7 +704,7 @@
         {
           "path": "package.json",
           "name": "openclaw-safe-cosigner",
-          "version": "0.1.0",
+          "version": "0.1.1",
           "type": "module",
           "main": "index.js",
           "npmPack": {
@@ -725,10 +724,10 @@
           ],
           "optionalDependencies": [],
           "openclaw": {
-            "extensions": [],
-            "runtimeExtensions": [
+            "extensions": [
               "index.js"
             ],
+            "runtimeExtensions": [],
             "setupEntry": null,
             "runtimeSetupEntry": null,
             "compatPluginApi": ">=2026.3.24-beta.2",
@@ -739,7 +738,7 @@
             "unsupportedMetadata": [],
             "entrypoints": [
               {
-                "kind": "runtimeExtension",
+                "kind": "extension",
                 "specifier": "index.js",
                 "relativePath": "index.js",
                 "exists": true,
@@ -805,7 +804,7 @@
       "evidence": [
         "package.json",
         "openclaw-safe-cosigner",
-        "version:0.1.0"
+        "version:0.1.1"
       ]
     },
     {
