@@ -263,6 +263,38 @@ export class StateStore {
   }
 
   /**
+   * Locked conditional cancellation (registry-finding fix): re-reads from
+   * disk inside the lock and refuses if the pipeline already consumed the
+   * grant or reserved the transaction. Returns
+   * { cancelled: true, state } or { cancelled: false, reason }.
+   */
+  async cancel(requestId) {
+    const out = await this.#locked((data) => {
+      const cur = data.requests[requestId];
+      if (!cur) throw new Error(`unknown request ${requestId}`);
+      if (cur.approval?.consumedAt || cur.reservation ||
+          ["signing", "signed", "submitted", "uncertain"].includes(cur.state)) {
+        return { cancelled: false, reason: "signing in progress or approval already consumed" };
+      }
+      if (["cancelled", "expired", "rejected", "validation_failed", "failed"].includes(cur.state)) {
+        return { cancelled: false, reason: `already terminal (${cur.state})` };
+      }
+      if (!["validating", "analyzing", "awaiting_approval"].includes(cur.state)) {
+        return { cancelled: false, reason: `state ${cur.state} is not cancellable` };
+      }
+      data.requests[requestId] = {
+        ...cur,
+        state: "cancelled",
+        cancelledAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      return { cancelled: true, state: "cancelled" };
+    });
+    this._load();
+    return out;
+  }
+
+  /**
    * Boot cleanup: void all persisted unconsumed authorizations.
    * Locked so a concurrent process boot doesn't race.
    */
