@@ -24,7 +24,7 @@ approvals: {
     mode: "targets",
     targets: [
       { channel: "snarling", to: "display" },   // EXISTING — PRESERVE
-      { channel: "telegram", to: "7174137089" } // ADD — numeric TG user id (owner)
+      { channel: "telegram", to: "YOUR_VERIFIED_TELEGRAM_USER_ID" } // ADD — your numeric TG user id (VERIFY the recipient before enabling)
     ]
   }
 }
@@ -39,7 +39,7 @@ Telegram's fallback covers it; otherwise add:
 ```json5
 channels: {
   telegram: {
-    execApprovals: { approvers: ["7174137089"] }   // only if no owner fallback
+    execApprovals: { approvers: ["YOUR_VERIFIED_TELEGRAM_USER_ID"] }   // only if no owner fallback; VERIFY recipient identity
     // inlineButtons omitted by owner decision: typed /approve works without it
   }
 }

@@ -315,8 +315,14 @@ export default definePluginEntry({
         if (!["validating", "analyzing", "awaiting_approval"].includes(r.state)) {
           return ok(`Request ${requestId} is ${r.state}; nothing cancellable.`);
         }
-        stateStore.update(requestId, { state: "cancelled", cancelledAt: new Date().toISOString() });
-        return ok(`Request ${requestId} cancelled. Any pending native approval will resolve without signing.`);
+        // Locked conditional cancellation (scan finding: race with in-flight
+        // pipeline). stateStore.cancel() re-reads from disk inside the same
+        // lock: consumed/reserved = too late to cancel; refused truthfully.
+        const cancelOut = await stateStore.cancel(requestId);
+        if (cancelOut.cancelled) {
+          return ok(`Request ${requestId} cancelled before signing. Pending approvals resolve without signing.`);
+        }
+        return fail(`Cannot cancel: ${cancelOut.reason}. The request is past the cancellable point.`);
       },
     }));
 
@@ -611,10 +617,12 @@ try {
   return fail(`Signing blocked: ${err?.message}`);
 }
 
-// Pre-sign revalidation: fresh nonce/owners/threshold/co-signer
-// membership/valid prior confirmation against the approved policy.
-// Definite failures leave the reservation in place (no further
-// authority can be spent); uncertain outcomes keep it too.
+// Cancellation boundary (scan finding): after consumption, before any
+// pre-sign revalidation work, refuse a cancelled request so a cancel
+// landing in the pipeline window still prevents signing.
+if (request.state === "cancelled") {
+  throw Object.assign(new Error("cancelled after consume; signing refused"), { code: "COSIGN_REVALIDATE_DEFINITE" });
+}
 try {
   await revalidateBeforeSigning(request);
 } catch (err) {
