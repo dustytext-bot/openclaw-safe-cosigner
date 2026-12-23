@@ -11,9 +11,6 @@
       "cosign_cancel",
       "cosign_signer_info",
       "cosign_execute"
-    ],
-    "hooks": [
-      "before_tool_call"
     ]
   },
   "configSchema": {
