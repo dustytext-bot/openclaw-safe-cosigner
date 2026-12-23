@@ -54,7 +54,5 @@
       }
     }
   },
-  "categories": [
-    "tools"
-  ]
+  "category": "tools"
 }
