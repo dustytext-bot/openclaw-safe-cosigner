@@ -18,3 +18,14 @@
   `finance-payments` is the accurate current-taxonomy slug
 - Human-facing name unified: "OpenClaw Safe Co-Signer" (registry package name
   remains openclaw-safe-cosigner; plugin id remains cosign-gate)
+
+## 0.1.2 — scan findings round 2
+- openclaw.plugin.json: removed unsupported contracts.hooks key (hook
+  registration in code via api.on is authoritative) — clears registry
+  manifest-unknown-contracts warning on 2026.12.21-beta.2
+- Naming: local live manifest synced to OpenClaw Safe Co-Signer (display)
+- INSTALL-CONFIG.md: numeric account placeholders + recipient-verification
+  guidance (security docs fix)
+- Cancellation lifecycle: locked conditional cancel + post-consume
+  cancellation boundary in pipeline (no signing after cancel request)
+- No behavior changes to the signing path itself

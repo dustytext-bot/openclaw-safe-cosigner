@@ -550,7 +550,7 @@
   "fixtures": [
     {
       "id": "openclaw-safe-cosigner",
-      "name": "Cosign Gate",
+      "name": "OpenClaw Safe Co-Signer",
       "priority": "high",
       "seams": [
         "dynamic-tool"
@@ -564,8 +564,8 @@
         {
           "name": "before_tool_call",
           "file": "index.js",
-          "line": 420,
-          "ref": "index.js:420"
+          "line": 426,
+          "ref": "index.js:426"
         }
       ],
       "registrations": [
@@ -600,18 +600,17 @@
         {
           "name": "registerTool",
           "file": "index.js",
-          "line": 324,
-          "ref": "index.js:324"
+          "line": 330,
+          "ref": "index.js:330"
         },
         {
           "name": "registerTool",
           "file": "index.js",
-          "line": 351,
-          "ref": "index.js:351"
+          "line": 357,
+          "ref": "index.js:357"
         }
       ],
       "manifestContracts": [
-        "hooks",
         "tools"
       ],
       "manifestFiles": [
@@ -632,7 +631,7 @@
         {
           "path": "openclaw.plugin.json",
           "id": "cosign-gate",
-          "name": "Cosign Gate",
+          "name": "OpenClaw Safe Co-Signer",
           "version": "0.1.1",
           "keys": [
             "categories",
@@ -645,7 +644,6 @@
             "version"
           ],
           "contracts": [
-            "hooks",
             "tools"
           ],
           "providerAuthEnvVars": {},
@@ -769,12 +767,11 @@
       "fixture": "openclaw-safe-cosigner",
       "code": "seam-inventory",
       "level": "log",
-      "message": "observed 1 hooks, 2 registrations, and 2 manifest contracts",
+      "message": "observed 1 hooks, 2 registrations, and 1 manifest contracts",
       "evidence": [
         "hook:before_tool_call",
         "registration:definePluginEntry",
         "registration:registerTool",
-        "manifestContract:hooks",
         "manifestContract:tools"
       ]
     },
@@ -813,7 +810,6 @@
       "level": "log",
       "message": "fixture declares manifest contracts that can be checked without executing plugin code",
       "evidence": [
-        "hooks",
         "tools"
       ]
     }

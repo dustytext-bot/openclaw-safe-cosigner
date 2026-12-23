@@ -122,7 +122,7 @@ _none_
 
 | Fixture                | Priority | Seams        | Hooks            | Registrations                   | Manifest contracts |
 | ---------------------- | -------- | ------------ | ---------------- | ------------------------------- | ------------------ |
-| openclaw-safe-cosigner | high     | dynamic-tool | before_tool_call | definePluginEntry, registerTool | hooks, tools       |
+| openclaw-safe-cosigner | high     | dynamic-tool | before_tool_call | definePluginEntry, registerTool | tools              |
 
 ## Decision Matrix
 
@@ -130,10 +130,10 @@ _none_
 
 ## Raw Logs
 
-| Fixture                | Code                   | Level | Message                                                                               | Evidence                                                                                                                         | Compat record |
-| ---------------------- | ---------------------- | ----- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| openclaw-safe-cosigner | seam-inventory         | log   | observed 1 hooks, 2 registrations, and 2 manifest contracts                           | hook:before_tool_call, registration:definePluginEntry, registration:registerTool, manifestContract:hooks, manifestContract:tools | -             |
-| openclaw-safe-cosigner | api-registrars-present | log   | all observed api.register* calls exist in the target OpenClaw plugin API builder      | registerTool                                                                                                                     | -             |
-| openclaw-safe-cosigner | sdk-exports-present    | log   | all observed plugin SDK imports exist in target OpenClaw package exports              | openclaw/plugin-sdk/plugin-entry                                                                                                 | -             |
-| openclaw-safe-cosigner | package-metadata       | log   | selected package metadata for plugin contract checks                                  | package.json, openclaw-safe-cosigner, version:0.1.1                                                                              | -             |
-| openclaw-safe-cosigner | declarative-contracts  | log   | fixture declares manifest contracts that can be checked without executing plugin code | hooks, tools                                                                                                                     | -             |
+| Fixture                | Code                   | Level | Message                                                                               | Evidence                                                                                                 | Compat record |
+| ---------------------- | ---------------------- | ----- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------- |
+| openclaw-safe-cosigner | seam-inventory         | log   | observed 1 hooks, 2 registrations, and 1 manifest contracts                           | hook:before_tool_call, registration:definePluginEntry, registration:registerTool, manifestContract:tools | -             |
+| openclaw-safe-cosigner | api-registrars-present | log   | all observed api.register* calls exist in the target OpenClaw plugin API builder      | registerTool                                                                                             | -             |
+| openclaw-safe-cosigner | sdk-exports-present    | log   | all observed plugin SDK imports exist in target OpenClaw package exports              | openclaw/plugin-sdk/plugin-entry                                                                         | -             |
+| openclaw-safe-cosigner | package-metadata       | log   | selected package metadata for plugin contract checks                                  | package.json, openclaw-safe-cosigner, version:0.1.1                                                      | -             |
+| openclaw-safe-cosigner | declarative-contracts  | log   | fixture declares manifest contracts that can be checked without executing plugin code | tools                                                                                                    | -             |
