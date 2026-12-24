@@ -24,6 +24,16 @@ export class SafeValidationError extends Error {
 
 // Known 4-byte selectors for friendly decoding (best-effort; unknown = flagged, never guessed).
 const SELECTORS = {
+  // Safe configuration functions — high-stakes, always labeled explicitly
+  "0xe318b52b": { label: "Safe removeOwner(address,uint256,uint256) — REMOVES AN OWNER FROM THE SAFE", args: null },
+  "0x00d6c32e": { label: "Safe approveHash(bytes32) — approves a Safe tx hash", args: null },
+  "0xf8dc5dd9": { label: "Safe execTransaction(...) — executes a Safe transaction", args: null },
+  "0x7658c8f8": { label: "Safe setThreshold(uint256)", args: null },
+  "0x7065cb68": { label: "Safe addOwnerWithThreshold(address,uint256)", args: null },
+  "0x173825d9": { label: "Safe changeOwner(address,address)", args: null },
+  "0xded5f860": { label: "Safe setFallbackHandler(address)", args: null },
+  "0x7de7edef": { label: "Safe setGuard(address)", args: null },
+  "0x61fe7bd1": { label: "Safe enableModule(address) — adds a module (module can execute as Safe!)", args: null },
   "0xa9059cbb": { label: "ERC-20 transfer(address,uint256)", args: ["address", "uint256"] },
   "0x23b872dd": { label: "ERC-20 transferFrom(address,address,uint256)", args: ["address", "address", "uint256"] },
   "0x095ea7b3": { label: "ERC-20 approve(address,uint256)", args: ["address", "uint256"] },

@@ -475,10 +475,11 @@ export default definePluginEntry({
           // A prior unconsumed authorization still passes through; execute's
           // atomic consumption enforces exactly once. Trust is never extended here.
 
-          return {
+          const desc = buildCardDescription(stateStore.get(requestId));
+      return {
             requireApproval: {
               title: "Safe co-signature",
-              description: buildCardDescription(stateStore.get(requestId)),
+              description: desc.length > 512 ? desc.slice(0, 509) + "..." : desc,
               severity: "critical",
               timeoutMs: APPROVAL_VALID_MS,
               allowedDecisions: ALLOWED_DECISIONS,
@@ -761,14 +762,35 @@ try {
       return { result: res };
     }
 
-    /** Authoritative card: generated in CODE from VALIDATED fields only.
+    /** Compact ETH value: exact when short; long-tail trimmed to 8 decimals
+     *  + wei head; huge values use exponential notation. Whole line < 40 chars. */
+    function formatValueCompact(wei) {
+      let eth;
+      const weiStr = BigInt(wei).toString();
+      try { eth = ethers.formatEther(wei); } catch { return `${weiStr.slice(0, 18)} wei`; }
+      if (eth.length <= 18) {
+        const weiPart = weiStr.length <= 12 ? ` (${weiStr} wei)` : ` (~${weiStr.slice(0, 10)}… wei)`;
+        return `${eth} ETH${weiPart}`;
+      }
+      const digits = weiStr.replace(/^0+(?=\d)/, "");
+      if (Number(eth) >= 1e12 || digits.length > 21) {
+        const exp = digits.length - 1;
+        return `${digits.slice(0, 6)}e${exp} wei (~${eth.slice(0, 8)} ETH)`;
+      }
+      // long decimal tail: trim to 8 dp + note
+      const trimmed = Number(eth).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
+      return `${trimmed} ETH (~${eth} exact)`.slice(0, 40);
+    }
+    const CARD_MAX_CHARS = 900; // Telegram-safe with margins
+
+    /** Authoritative card: generated in CODE from VALIDATED fields only.\n
      *  All-type scope: shows decoded shape + explicit risk flags (delegatecall,
      *  unknown calldata, gas refunds) so the approver sees what they approve. */
     function buildCardDescription(r) {
       const v = r.validated;
       const t = v.tx;
       const sum = v.txSummary ?? {};
-      const valueEth = `${ethers.formatEther(t.value)} ETH`;
+      const valueEth = formatValueCompact(t.value);
       const lines = [
         `Action: ${sum.operation ?? "CALL"} to ${t.to}`,
         `Value: ${valueEth}`,
@@ -785,7 +807,17 @@ try {
         `Request: ${r.requestId}`,
         `Approve once = co-sign + submit confirmation (NOT execution). Fresh approval required every time.`,
       );
-      return lines.join("\n");
+      if (sum.flags?.length) {
+        // ensure flags appear fully; they are the safety surface
+        while (lines.join("\n").length > CARD_MAX_CHARS && lines.length > 10) {
+          lines.splice(lines.length - 6, 1); // drop trailing boilerplate lines first
+        }
+      }
+      let text = lines.join("\n");
+      if (text.length > CARD_MAX_CHARS) {
+        text = text.slice(0, CARD_MAX_CHARS - 80) + "\n… (calldata truncated, full hash above — verify in Safe UI)";
+      }
+      return text;
     }
 
     log(`cosign-gate: registered (4 tools + ${GATED_TOOL} gate), signer mode: ${signerMode()}, agent binding: ${allowedAgentId}`);

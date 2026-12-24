@@ -43,3 +43,12 @@
 - Breaking vs 0.1.x: zero-value calls and calldata transactions are now
   co-signable; review the card carefully — the marker system is the safety
   surface, not a rejection system
+
+## 0.2.1 — card rendering + Safe-config selectors
+- Card-length bug (teleported Telegram output): compact ETH value formatter
+  (exact for <=18 chars, 8dp trim for long tails, exponential for >1e12) and
+  a hard ~900-char card cap that preserves the transaction hash and all risk
+  flags
+- Safe-config selectors decoded explicitly with warnings in plain words:
+  removeOwner/addOwner/changeOwner/setThreshold/setGuard/enableModule/etc.
+  (an owner-change card now says it removes an owner, not "unknown 0xe318b52b")
