@@ -56,7 +56,13 @@ function runBridge(python, bridge, args, timeoutMs) {
     child.on("close", (code) => {
       clearTimeout(timer);
       let json = null;
-      try { json = JSON.parse(out.trim()); } catch { /* fallthrough */ }
+      // The bridge's optigatrust driver emits noise (GPIO/i2c probe lines, libgpiod
+      // WARNING, interface probing) BEFORE the JSON on stdout. Parse the LAST
+      // {...} line instead of the whole stream.
+      const lines = out.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("{") && l.endsWith("}"));
+      for (let i = lines.length - 1; i >= 0; i--) {
+        try { json = JSON.parse(lines[i]); break; } catch { /* keep scanning */ }
+      }
       if (json && json.error) return reject(new SignerError("chip-error", String(json.error)));
       if (code !== 0 || !json || json.ok !== true) {
         return reject(new SignerError("chip-error", `bridge exit ${code}: ${(err || out).slice(0, 300)}`));
@@ -159,9 +165,17 @@ export class OptigaTrustMAdapter {
     // 3. LOCAL verification against the recorded pubkey, BEFORE returning.
     //    A chip that signs wrong bytes must never emit a signature.
     const digestBytes = Buffer.from(digest.slice(2), "hex");
-    const ok = p256VerifyRaw(digestBytes, r, s, this.#pubkey);
-    if (!ok) {
-      throw new SignerError("chip-signature-invalid", "chip signature failed LOCAL P-256 verification against recorded pubkey; failing closed");
+    // Verify with the bridge (pyca Prehashed over the raw digest) — node:crypto's
+    // one-shot verify() hashes its input and cannot check a pre-hashed digest.
+    // Wedgie pattern: chip signs, host verifies with pyca Prehashed(SHA256).
+    const ver = await runBridge(
+      this.#cfg.python ?? DEFAULT_PYTHON,
+      this.#cfg.bridge ?? DEFAULT_BRIDGE,
+      ["verify", "--pubkey", "0x" + Buffer.concat([Buffer.from([4]), Buffer.from(this.#pubkey.x), Buffer.from(this.#pubkey.y)]).toString("hex"), "--digest", digest, "--r", res.r, "--s", res.s],
+      this.#cfg.timeoutMs ?? 15000,
+    );
+    if (ver.verified !== true) {
+      throw new SignerError("chip-signature-invalid", "chip signature failed local verification against recorded pubkey; failing closed");
     }
 
     // 4. Safe contract-signature bytes: 65-byte static part + WebAuthn dynamic part.
@@ -189,15 +203,12 @@ export class OptigaTrustMAdapter {
 }
 
 /**
- * Raw-digest P-256 verification (IEEE-P1363 r||s) via node:crypto — no extra deps.
+ * Raw-digest P-256 verification: NOT done in node (node:crypto one-shot verify()
+ * hashes its input; a pre-hashed SafeTx digest would be double-hashed and wrongly
+ * rejected). Verification runs through the python bridge's `verify` subcommand
+ * (pyca Prehashed(SHA256)) — wedgie's reviewed recipe (test_safekey.py).
+ * p256VerifyRaw is kept exported for tests with known-good non-interop vectors only.
  */
-export function p256VerifyRaw(digest32, r, s, pubkey) {
-  // SPKI DER header for prime256v1 (fixed 26 bytes) + raw 04||X||Y (65 bytes)
-  const rawPub = Buffer.concat([Buffer.from("3059301306072a8648ce3d020106082a8648ce3d030107034200", "hex"), Buffer.from([0x04]), pubkey.x, pubkey.y]);
-  const key = createPublicKey({ key: rawPub, format: "der", type: "spki" });
-  // verify(null, ...) with ieee-p1363 key options verifies the RAW digest (no hashing)
-  return cryptoVerify(null, digest32, { key, dsaEncoding: "ieee-p1363" }, Buffer.concat([r, s]));
-}
 
 /**
  * Build the Safe contract signature for a WebAuthn owner.
