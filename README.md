@@ -40,7 +40,10 @@ later hardware backends (Trust M — not yet wired).
 - Safe deployed on-chain, **2-of-3** (threshold 2, three owners — no single-key lockout), supported version
 - configured co-signer is a current owner; at least one OTHER owner's signature present;
   a proposal whose only signature is our own is rejected
-- native-transfer shape only (CALL, empty data, zero gas/refund fields)
+- **all transaction types co-signable** (native ETH, ERC-20/721, arbitrary
+  calldata, delegatecalls): risky shapes are not blocked, they are **flagged
+  on the approval card** (DELEGATECALL executes as the Safe; unknown calldata
+  selectors marked NOT FULLY DECODED; nonzero gas refunds listed)
 - proposal not executed/cancelled; nonce not stale
 
 Validation failure **blocks signing and cannot be overridden by anyone**,
