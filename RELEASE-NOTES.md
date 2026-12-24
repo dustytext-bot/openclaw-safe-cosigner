@@ -29,3 +29,17 @@
 - Cancellation lifecycle: locked conditional cancel + post-consume
   cancellation boundary in pipeline (no signing after cancel request)
 - No behavior changes to the signing path itself
+
+## 0.2.0 — all-transaction co-signing
+- Removed the native-ETH-only validation gate: the plugin now co-signs ANY
+  existing Safe proposal — ERC-20/721 calls, arbitrary calldata, delegatecalls —
+  keeping every deterministic check (hash recompute, 2-of-3, signer ownership,
+  first-owner signature presence, freshness) unchanged
+- Honest card markers replace the hard gate: DELEGATECALL execution flagged,
+  unknown calldata selectors flagged NOT FULLY DECODED, nonzero gas refunds
+  flagged; known selectors (ERC-20 transfer/approve etc.) decoded with params
+- Approval card reads: op, value, decoded calldata (or explicit raw-bytes
+  notice), risk flags, then Safe/network/nonce/hash — same tap-to-sign flow
+- Breaking vs 0.1.x: zero-value calls and calldata transactions are now
+  co-signable; review the card carefully — the marker system is the safety
+  surface, not a rejection system

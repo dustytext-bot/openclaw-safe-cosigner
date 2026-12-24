@@ -22,28 +22,65 @@ export class SafeValidationError extends Error {
   }
 }
 
-// Native-transfer-only shape (version-one scope).
-function assertNativeTransferShape(tx) {
-  if (tx.operation !== 0) {
-    throw new SafeValidationError("unsupported-transaction", `operation=${tx.operation}; only CALL (0) native transfers supported`);
+// Known 4-byte selectors for friendly decoding (best-effort; unknown = flagged, never guessed).
+const SELECTORS = {
+  "0xa9059cbb": { label: "ERC-20 transfer(address,uint256)", args: ["address", "uint256"] },
+  "0x23b872dd": { label: "ERC-20 transferFrom(address,address,uint256)", args: ["address", "address", "uint256"] },
+  "0x095ea7b3": { label: "ERC-20 approve(address,uint256)", args: ["address", "uint256"] },
+  "0x42842e0e": { label: "ERC-721 safeTransferFrom(address,address,uint256)", args: ["address", "address", "uint256"] },
+  "0x2e1a7d4d": { label: "WETH withdraw(uint256)", args: ["uint256"] },
+  "0xd0e30db0": { label: "WETH deposit()", args: [] },
+  "0x8d80ff0a": { label: "Safe MultiSend(bytes)", args: null }, // nested bytes; show raw
+  "0x6a761202": { label: "Safe execTransaction(...) — nested Safe call", args: null },
+};
+
+const OPERATION_NAMES = { 0: "CALL", 1: "DELEGATECALL", 2: "CREATE", 3: "CREATE2" };
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+/**
+ * All-type scope: co-sign any Safe transaction (native, ERC-20/721, arbitrary
+ * calldata, delegatecalls). Deterministic checks (hash/owners/threshold/
+ * signature/freshness) are unchanged. Instead of gating on shape, produce an
+ * honest human-readable summary with explicit flags for anything risky a
+ * reader must see before approving: delegatecall execution, unknown
+ * calldata, nonzero gas refunds.
+ */
+export function buildTxSummary(tx) {
+  const flags = [];
+  const op = OPERATION_NAMES[tx.operation] ?? `operation ${tx.operation}`;
+  if (tx.operation === 1) {
+    flags.push("DELEGATECALL — code executes AS this Safe; verify the target contract explicitly");
   }
-  if (tx.data && tx.data !== "0x") {
-    throw new SafeValidationError("unsupported-transaction", "non-empty calldata; only native transfers supported");
+  const dataHex = (tx.data && tx.data !== "0x") ? tx.data : "0x";
+  const dataBytes = dataHex === "0x" ? 0 : (dataHex.length - 2) / 2;
+  let decoded = null;
+  if (dataBytes >= 4) {
+    const selector = dataHex.slice(0, 10).toLowerCase();
+    const known = SELECTORS[selector];
+    if (known) {
+      decoded = { selector, label: known.label, params: null };
+      if (known.args && known.args.length) {
+        try {
+          const words = ethers.AbiCoder.defaultAbiCoder().decode(
+            known.args.map((t) => (t === "uint256" ? "uint256" : "address")),
+            "0x" + dataHex.slice(10),
+          );
+          decoded.params = known.args.map((t, i) => t === "uint256" ? words[i].toString() : words[i]);
+        } catch { decoded.params = null; }
+      }
+    } else {
+      decoded = { selector, label: `UNKNOWN selector ${selector}`, params: null };
+      flags.push("calldata selector UNKNOWN — NOT FULLY DECODED, review raw calldata before approving");
+    }
   }
-  if (BigInt(tx.value) <= 0n) {
-    throw new SafeValidationError("unsupported-transaction", "zero or missing value");
+  if (BigInt(tx.safeTxGas ?? 0) !== 0n || BigInt(tx.baseGas ?? 0) !== 0n || BigInt(tx.gasPrice ?? 0) !== 0n ||
+      (tx.refundReceiver && tx.refundReceiver !== ZERO_ADDRESS)) {
+    flags.push(`nonzero gas refund fields: safeTxGas=${tx.safeTxGas}, baseGas=${tx.baseGas}, gasPrice=${tx.gasPrice}, refundReceiver=${tx.refundReceiver}`);
   }
   if (!ethers.isAddress(tx.to)) {
     throw new SafeValidationError("invalid-recipient", `recipient ${tx.to} is not an address`);
   }
-  for (const [field, val] of [["safeTxGas", tx.safeTxGas], ["baseGas", tx.baseGas], ["gasPrice", tx.gasPrice]]) {
-    if (BigInt(val ?? 0) !== 0n) {
-      throw new SafeValidationError("unsupported-refund", `${field}=${val}; only zero-gas transfers supported in v1`);
-    }
-  }
-  if (tx.refundReceiver && tx.refundReceiver !== "0x0000000000000000000000000000000000000000") {
-    throw new SafeValidationError("unsupported-refund", "non-zero refundReceiver");
-  }
+  return { operation: op, operationCode: tx.operation, valueWei: tx.value, dataBytes, dataPreview: dataHex.slice(0, 74) + (dataBytes > 36 ? `… (+${Math.max(0, dataBytes - 36)} bytes)` : ""), decoded, flags };
 }
 
 const SAFE_EIP712_TYPE = [
@@ -157,7 +194,13 @@ export async function validateProposal({ network, safeTxHash, serviceUrl, rpcUrl
     throw new SafeValidationError("hash-mismatch", "recomputed safeTxHash differs from supplied reference");
   }
 
-  assertNativeTransferShape(tx);
+  let txSummary;
+  try {
+    txSummary = buildTxSummary(tx);
+  } catch (err) {
+    if (err instanceof SafeValidationError) throw err;
+    throw new SafeValidationError("summary-failed", String(err?.message ?? err).slice(0, 120));
+  }
 
   // On-chain Safe state.
   const provider = new ethers.JsonRpcProvider(rpcUrl);
@@ -232,6 +275,7 @@ export async function validateProposal({ network, safeTxHash, serviceUrl, rpcUrl
       proposalsConfirmed: confirmingOwners,
       firstSigTypes: sigStructs.map((s) => s.type),
     },
+    txSummary,
     proposalMeta: {
       proposer: proposal.proposer ?? null,
       safeTxService: serviceUrl,

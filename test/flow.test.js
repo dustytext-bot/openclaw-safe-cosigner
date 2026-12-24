@@ -176,32 +176,27 @@ test("flow: validation-failed request is blocked by the gate (cannot be overridd
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("flow: unsupported transaction shapes fail validation", () => {
-  // delegatecall
-  assert.throws(
-    () => {
-      if ({ ...TX, operation: 1 }) {
-        const op1 = 1;
-        if (op1 !== 0) throw new SafeValidationError("unsupported-transaction");
-      }
-    },
-    /unsupported-transaction/,
-  );
-  // non-empty calldata
-  assert.throws(
-    () => {
-      const data = "0xa9059cbb";
-      if (data && data !== "0x") throw new SafeValidationError("unsupported-transaction");
-    },
-    /unsupported-transaction/,
-  );
-  // zero value
-  assert.throws(
-    () => {
-      if (BigInt(0) <= 0n) throw new SafeValidationError("unsupported-transaction");
-    },
-    /unsupported-transaction/,
-  );
+test("flow: all tx types accepted with honest summaries (delegatecall/unknown flagged)", async () => {
+  const { buildTxSummary } = await import("../src/validate.js");
+  // delegatecall -> flagged
+  const d = buildTxSummary({ ...TX, operation: 1 });
+  assert.ok(d.flags.some((f) => /DELEGATECALL/.test(f)), "delegatecall must be flagged");
+  assert.equal(d.operation, "DELEGATECALL");
+  // erc-20 transfer -> decoded
+  const iface = new ethers.Interface(["function transfer(address to, uint256 amount)"]);
+  const calldata = iface.encodeFunctionData("transfer", [ethers.Wallet.createRandom().address, 1000n]);
+  const e = buildTxSummary({ ...TX, value: "0", data: calldata });
+  assert.match(e.decoded.label, /ERC-20 transfer/);
+  assert.equal(e.decoded.params[1], "1000");
+  assert.equal(e.valueWei, "0");
+  // unknown selector -> NOT FULLY DECODED flagged
+  const u = buildTxSummary({ ...TX, value: "0", data: "0xdeadbeef" + "11".repeat(32) });
+  assert.match(u.decoded.label, /UNKNOWN selector/);
+  assert.ok(u.flags.some((f) => /NOT FULLY DECODED/.test(f)));
+  // zero-value call: no throw, allowed
+  const z = buildTxSummary({ ...TX, value: "0", data: "0x" });
+  assert.equal(z.flags.length, 0);
+  assert.equal(z.dataBytes, 0);
 });
 
 test("flow: late analysis cannot modify an approved request", async () => {

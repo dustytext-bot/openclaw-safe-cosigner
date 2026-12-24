@@ -254,9 +254,11 @@ export default definePluginEntry({
               status: "analyzing",
               bound: { safeTxHash, network, safe: validated.safeAddress },
               cardFacts: {
-                action: "Send native ETH (CALL)",
-                amount: `${ethers.formatEther(t.value)} ETH`,
+                action: validated.txSummary.operation,
+                value: `${ethers.formatEther(t.value)} ETH`,
                 to: t.to,
+                calldata: validated.txSummary.decoded ?? { rawBytes: validated.txSummary.dataBytes },
+                riskFlags: validated.txSummary.flags,
                 safe: validated.safeAddress,
                 network: NETWORKS[network].label,
                 nonce: t.nonce,
@@ -759,23 +761,31 @@ try {
       return { result: res };
     }
 
-    /** Authoritative card: generated in CODE from VALIDATED fields only. */
+    /** Authoritative card: generated in CODE from VALIDATED fields only.
+     *  All-type scope: shows decoded shape + explicit risk flags (delegatecall,
+     *  unknown calldata, gas refunds) so the approver sees what they approve. */
     function buildCardDescription(r) {
       const v = r.validated;
       const t = v.tx;
-      return [
-        `Action: Send native ETH (CALL)`,
-        `Amount: ${ethers.formatEther(t.value)} ETH`,
-        `To: ${t.to}`,
+      const sum = v.txSummary ?? {};
+      const valueEth = `${ethers.formatEther(t.value)} ETH`;
+      const lines = [
+        `Action: ${sum.operation ?? "CALL"} to ${t.to}`,
+        `Value: ${valueEth}`,
+      ];
+      if (sum.decoded?.label) lines.push(`Calldata: ${sum.decoded.label}${sum.decoded.params ? ` (${sum.decoded.params.join(", ")})` : ""}`);
+      else if (sum.dataBytes > 0) lines.push(`Calldata: NOT FULLY DECODED (${sum.dataBytes} bytes)`);
+      if (sum.flags?.length) lines.push(...sum.flags.map((f) => `⚠ ${f}`));
+      lines.push(
         `Safe: ${v.safeAddress}`,
         `Network: ${NETWORKS[v.network].label}`,
         `Nonce: ${t.nonce}`,
         `Transaction: ${v.safeTxHash}`,
         `Co-signer: ${v.cosigner} (${signerMode()} signer)`,
-        `Analysis: ${r.analysis?.status ?? "not run"}`,
         `Request: ${r.requestId}`,
         `Approve once = co-sign + submit confirmation (NOT execution). Fresh approval required every time.`,
-      ].join("\n");
+      );
+      return lines.join("\n");
     }
 
     log(`cosign-gate: registered (4 tools + ${GATED_TOOL} gate), signer mode: ${signerMode()}, agent binding: ${allowedAgentId}`);
