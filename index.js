@@ -12,6 +12,7 @@ import { StateStore } from "./src/state.js";
 import { NETWORKS, parseSafeTxLink, resolveNetworkHint, SUPPORTED_NETWORK_LABELS } from "./src/networks.js";
 import { validateProposal, SafeValidationError } from "./src/validate.js";
 import { SoftwareSignerAdapter, MockSignerAdapter, SignerError } from "./src/signers.js";
+import { OptigaTrustMAdapter } from "./src/signers-optiga.js";
 import { submitConfirmation, verifySubmitted } from "./src/submit.js";
 import { getMultisigTransaction } from "./src/rest.js";
 import { readFileSync, existsSync, statSync } from "node:fs";
@@ -58,11 +59,40 @@ export default definePluginEntry({
     // ---- signer ----
     let realAdapter = null;
     const mockAdapter = new MockSignerAdapter(null, log);
-    const signerMode = () => (realAdapter ? "software" : "mock");
+    const signerMode = () => (realAdapter ? (realAdapter.adapterType ?? "software") : "mock");
     const signerIdentity = () => (realAdapter ?? mockAdapter).getIdentity();
     const signWithSigner = (req, auth) => (realAdapter ?? mockAdapter).requestSignature(req, auth);
 
     function loadSigner() {
+      // Backend selection: cfg.signerBackend ("software" default | "optiga").
+      // Software path: COSIGN_SIGNING_KEY env or cfg.signingKeyFile (0600-checked).
+      // Optiga path: cfg.optiga { slot, pubkeyFile, signerAddress, python?, bridge?, rpId?, origin? }
+      //   — chip-backed contract-signature owner; no key material involved.
+      if ((cfg.signerBackend ?? "software") === "optiga") {
+        try {
+          const opt = cfg.optiga ?? {};
+          const adapter = new OptigaTrustMAdapter(log);
+          adapter.configure({
+            slot: opt.slot ?? 0xe0f2,
+            pubkeyFile: opt.pubkeyFile,
+            signerAddress: opt.signerAddress,
+            python: opt.python,
+            bridge: opt.bridge,
+            rpId: opt.rpId,
+            origin: opt.origin,
+          });
+          realAdapter = adapter;
+          const id = adapter.getIdentity();
+          log(`cosign-gate: OPTIGA Trust M signer active (slot ${id.chipSlot}, signer ${id.signerProxy}, contract-signature owner)`);
+          return;
+        } catch (err) {
+          warn(`cosign-gate: optiga signer init failed: ${err?.message} — falling through to software/mock selection, NO silent chip fallback once optiga is configured`);
+          // Fail closed: if the owner asked for the chip, do NOT quietly fall back
+          // to a software wallet key. Leave realAdapter unset => mock (disabled) mode.
+          log("cosign-gate: optiga backend requested but unavailable — signer is DISABLED (mock), not silently swapped to software");
+          return;
+        }
+      }
       // Key sources (in order): COSIGN_SIGNING_KEY env (set via the OpenClaw
       // secret system), then cfg.signingKeyFile (restricted, 0600-checked).
       // Key material is never persisted or logged by this plugin.
@@ -344,9 +374,11 @@ export default definePluginEntry({
               ...id,
               mode,
               securityMode:
-                mode === "software"
-                  ? "simple: same-machine key; an agent able to read the key and run arbitrary code could bypass the plugin — workflow enforcement only"
-                  : "mock: demo only, produces non-valid markers, not production",
+                mode === "optiga"
+                  ? "chip-backed: P-256 key in OPTIGA Trust M (non-exportable), digest recomputed + signature locally verified per request, contract-signature owner — no host key material exists"
+                  : mode === "software"
+                    ? "simple: same-machine key; an agent able to read the key and run arbitrary code could bypass the plugin — workflow enforcement only"
+                    : "mock: demo only, produces non-valid markers, not production",
             },
             null,
             2,
