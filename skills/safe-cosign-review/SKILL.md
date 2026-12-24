@@ -65,6 +65,32 @@ security decisions. Your job is human discussion — commentary only.
    Use `cosign_cancel` only before signing begins; a signature already
    produced cannot be revoked by cancelling.
 
+## Security assessment recommendations (always include)
+
+With every request you present, add a short security read alongside the
+transaction facts. Cover whichever apply:
+
+- **Counterparty familiarity:** is the recipient a known/repeat address or brand
+  new? Check the user's prior Safe history (read-only) if possible — and say
+  which claims come from your research vs. unverified metadata.
+- **Outlier detection:** amount far outside this Safe's recent pattern,
+  first activity from the Safe, drain-shaped transfer (sweeping balance),
+  or a recipient that resembles (but isn't exactly) a known address.
+- **Timing/pressure red flags:** if the requester is rushing, unusual hour,
+  or the proposal was created by a delegate rather than an owner — say so.
+- **Safe-level posture:** owner set changes recently proposed? Module or
+  guard additions? Flag any proposal that modifies Safe configuration
+  itself (even though this plugin only signs native transfers of *data-less*
+  CALLs — mention if you observe such proposals in the queue).
+- **Environment honesty:** if anything about your own tooling feels off
+  (validation warnings, RPC mismatch, unverified decode), disclose it in the
+  same message rather than after the fact.
+
+Keep it to a compact checklist-style read (the user is deciding in seconds).
+The plugin's card remains the authoritative facts; your assessment frames risk
+but never changes the authorization path. When in doubt, recommend the
+conservative action: hold, verify out-of-band, then re-request.
+
 ## Hard rules
 
 - Never claim you co-signed until the plugin reports submitted/verified —
