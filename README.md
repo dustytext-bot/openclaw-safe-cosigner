@@ -30,9 +30,19 @@ So first boot = inert mock. The onboarding sequence to reach real co-signing:
 4. **Restart/reload per scope** — code changes reload; **config changes need a gateway restart** (a trap documented repeatedly below).
 5. **Verify identity**: `cosign_signer_info` should show your co-signer address, `software`/`optiga` adapter, and the security-mode label — check it before the first real card.
 
-Optional hardware step (isolated-key custody): configure `signerBackend: "optiga"`
-per the Security-modes section below. The chip path is fail-closed and
-sign-only; without config it stays dormant.
+6. **Optional — upgrade custody to the OPTIGA Trust M (hardware signer):**
+   after software mode works end-to-end, switch `signerBackend` to `"optiga"`
+   and fill the `optiga` block (chip slot, pubkey file, signer proxy address
+   queried on-chain from the SafeWebAuthnSignerFactory, venv + bridge paths).
+   Provision the chip first (owner-run genkey/lock ceremony outside the
+   plugin — see the provisioning notes; the pubkey file it produces is the
+   sole identity record: back it up). Then **restart** the gateway (config
+   changes need a restart, not just a reload), and confirm with
+   `cosign_signer_info`: `adapterType: optiga`, `hardwareAttestation: true`,
+   `keyExportable: false`. From here on the co-signer key physically cannot
+   leave the chip — isolated-key custody. Fail-closed throughout: chip or
+   bridge errors refuse the request; the plugin never silently falls back to
+   software signing. Details in Security modes (next section).
 
 ## Quickstart (minimal install)
 
@@ -359,6 +369,20 @@ Diagnostic levers:
 - `openclaw plugins doctor --json` — shows `register` failures verbatim
 - `~/.openclaw/plugins/cosign-gate/state.json` — per-request state machine
   (state, approval object, signature, submission)
+
+## Acknowledgments
+
+**[wedgie-dev](https://github.com/clawdbotatg/wedgie-dev)** — the working
+reference implementation that made this plugin's hardware path possible. The
+wedge device ran the OPTIGA Trust M daily before we wrote a line:
+its MicroPython integration (wake-up/packet framing, hash→sign flow, timeouts,
+error handling) is what this plugin's chip adapter learned from; its
+"device works out the hash itself" principle became this plugin's
+digest-recompute-inside-the-adapter rule; its documented host-verify recipe
+(pyca `Prehashed(SHA256)`) is why the plugin verifies like it does; and its
+`wedgie-pqsafe` explored the post-quantum path (leanSPHINCS + Safe
+contract-owner participation) recorded in our design notes. Not forked —
+studied. The Trust M backend would have taken far longer without it.
 
 ## Not included (deliberately)
 
