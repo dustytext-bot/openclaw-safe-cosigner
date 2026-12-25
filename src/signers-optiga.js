@@ -147,13 +147,24 @@ export class OptigaTrustMAdapter {
     if (digest !== String(signingRequest.safeTxHash).toLowerCase()) {
       throw new SignerError("digest-mismatch", "recomputed SafeTx digest differs from validated reference");
     }
+    const digestBytes = Buffer.from(digest.slice(2), "hex");
 
-    // 2. Chip signs the raw 32-byte digest (bridge bypasses lib's hash-then-sign).
+    // 2. WebAuthn digest: the chip must sign sha256(auth ‖ sha256(clientDataJSON))
+    //    built from the SafeTx hash as challenge (wedgie's wedgieSign wrapping) —
+    //    NOT the raw SafeTx hash. The proxy on-chain verifies exactly this message:
+    //    it hashes (auth ‖ sha256(clientDataJSON)) with keccak? No — WebAuthn signatures
+    //    are ECDSA over the SHA-256 of auth ‖ clientDataHash, same 32-byte digest the
+    //    chip signs. (clientDataHash = sha256(clientDataJSON).)
+    const { webauthnSigningDigest } = loadSpecModule();
+    const { createHash } = await import("node:crypto");
+    const chipDigest = createHash("sha256").update(webauthnSigningDigest({ challenge: digestBytes, rpId: this.#cfg.rpId ?? "wedgie.dev", origin: this.#cfg.origin ?? "https://wedgie.dev" })).digest();
+
+    // 3. Chip signs the WebAuthn digest (bridge bypasses lib's hash-then-sign).
     const slotHex = "0x" + this.#cfg.slot.toString(16);
     const res = await runBridge(
       this.#cfg.python ?? DEFAULT_PYTHON,
       this.#cfg.bridge ?? DEFAULT_BRIDGE,
-      ["sign", "--slot", slotHex, "--digest", digest],
+      ["sign", "--slot", slotHex, "--digest", chipDigest.toString("hex")],
       this.#cfg.timeoutMs ?? 15000,
     );
     if (!/^0x[0-9a-f]{64}$/.test(res.r ?? "") || !/^0x[0-9a-f]{64}$/.test(res.s ?? "")) {
@@ -164,14 +175,13 @@ export class OptigaTrustMAdapter {
 
     // 3. LOCAL verification against the recorded pubkey, BEFORE returning.
     //    A chip that signs wrong bytes must never emit a signature.
-    const digestBytes = Buffer.from(digest.slice(2), "hex");
     // Verify with the bridge (pyca Prehashed over the raw digest) — node:crypto's
     // one-shot verify() hashes its input and cannot check a pre-hashed digest.
     // Wedgie pattern: chip signs, host verifies with pyca Prehashed(SHA256).
     const ver = await runBridge(
       this.#cfg.python ?? DEFAULT_PYTHON,
       this.#cfg.bridge ?? DEFAULT_BRIDGE,
-      ["verify", "--pubkey", "0x" + Buffer.concat([Buffer.from([4]), Buffer.from(this.#pubkey.x), Buffer.from(this.#pubkey.y)]).toString("hex"), "--digest", digest, "--r", res.r, "--s", res.s],
+      ["verify", "--pubkey", "0x" + Buffer.concat([Buffer.from([4]), Buffer.from(this.#pubkey.x), Buffer.from(this.#pubkey.y)]).toString("hex"), "--digest", chipDigest.toString("hex"), "--r", res.r, "--s", res.s],
       this.#cfg.timeoutMs ?? 15000,
     );
     if (ver.verified !== true) {
@@ -217,6 +227,10 @@ export class OptigaTrustMAdapter {
  */
 export function buildWebAuthnContractSignature(args) {
   return loadSpec().buildContractSignature(args);
+}
+
+function loadSpecModule() {
+  return loadSpec();
 }
 
 function loadSpec() {
