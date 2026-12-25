@@ -7,6 +7,33 @@ once per transaction from Telegram. Standalone OpenClaw plugin. **Never creates,
 executes, or proposes transactions.** Signing-key adapter interface ready for
 later hardware backends (Trust M — not yet wired).
 
+## First install: what you get by default (read this first)
+
+Out of the box — loaded but unconfigured — the plugin does this:
+
+| Behavior | Default state on first boot |
+|---|---|
+| Signing | **MOCK signer active** (demo markers, not on-chain valid). It will NOT produce real signatures and will NOT touch your Safes. |
+| Real co-signing | Refuses: `cosign_request` detects no configured key and blocks with instructions |
+| Approval cards | Not offered; nothing to authorize yet |
+| Hardware (Trust M) | **Off.** `signerBackend` defaults to `"software"`; opt-in only |
+| Agent gating | Binds to agent `main`; calls from other agents rejected |
+| Networks | Sepolia/Base/mainnet TX-service endpoints built in (no keys needed for reads) |
+| Telegram | Inert until `approvals.plugin.targets` gains a Telegram entry |
+| Transactions | NEVER creates, executes, or broadcasts anything — confirmations only |
+
+So first boot = inert mock. The onboarding sequence to reach real co-signing:
+
+1. **Pick a network + Safe**: an existing 2-of-3 Safe (threshold 2, three owners) with the co-signer listed as an owner.
+2. **Add the co-signer key** — via your secret system (`COSIGN_SIGNING_KEY`) or a 0600 key file (`signingKeyFile`). This is the only mandatory setup step.
+3. **Add approval routing** — a Telegram target in `approvals.plugin.targets` (+ your numeric TG user ID as resolver) so the card reaches you.
+4. **Restart/reload per scope** — code changes reload; **config changes need a gateway restart** (a trap documented repeatedly below).
+5. **Verify identity**: `cosign_signer_info` should show your co-signer address, `software`/`optiga` adapter, and the security-mode label — check it before the first real card.
+
+Optional hardware step (isolated-key custody): configure `signerBackend: "optiga"`
+per the Security-modes section below. The chip path is fail-closed and
+sign-only; without config it stays dormant.
+
 ## Quickstart (minimal install)
 
 1. **Load the plugin** — add to `~/.openclaw/openclaw.json`:
