@@ -54,14 +54,28 @@ including the approval card.
 - **Simple mode (default, software key on this machine):** convenient. An agent
   able to read the key and run arbitrary code could bypass the plugin. This is
   **workflow enforcement, not isolated key enforcement.**
-- **Isolated mode (future):** separate service identity owns the key/hardware;
-  agent lacks access to keys, service code, device files, authorization
-  credentials. A separate process alone is NOT isolation.
-- **Hardware extension:** `src/signers.js` defines the adapter interface
-  (`getIdentity/getCapabilities/requestSignature/cancel`, authorization bound to
-  the exact request, mock adapter for tests). Trust M note from design phase:
-  P-256 signatures need compatible contract-owner verification — not an
-  ordinary secp256k1 EOA key.
+- **Isolated mode — SHIPPED as the OPTIGA Trust M backend** (`signerBackend:
+  "optiga"`): the P-256 key lives inside the chip (non-exportable, slot-locked),
+  the agent never touches key material, and authorization is bound to the exact
+  validated request. A separate process alone is NOT isolation — the chip is.
+- **Hardware details (`src/signers-optiga.js`):** same adapter contract as the
+  software/mock signers (**getIdentity / getCapabilities / requestSignature /
+  cancel**). Sign-only — never provisions, never touches other slots. The chip
+  signs through Safe's **WebAuthn signer proxy contract** (RIP-7212
+  precompile): the plugin recomputes the SafeTx digest, wraps it into a WebAuthn
+  digest (`sha256(authenticatorData ‖ sha256(clientDataJSON))`), the chip signs
+  the wrapper (~200 ms via a Python bridge), the payload is locally
+  pre-hashed-verified against the recorded pubkey (pyca `Prehashed` —
+  `node:crypto` can't verify pre-hashed digests), and the 385-byte contract
+  signature is submitted. Proven end-to-end on Sepolia; 9 unit tests +
+  chip-in-loop suite gated behind `OPTIGA_LIVE=1`.
+- **Fail-closed, no silent fallback:** chip/bridge errors surface as request
+  errors — the plugin never degrades to software signing.
+- **Config + trap:** `signerBackend: "optiga"` + an `optiga` block (slot,
+  pubkey file, proxy address, venv/bridge paths) in the plugin config; the
+  proxy address is queried from the SafeWebAuthnSignerFactory on-chain, never
+  computed. **`openclaw plugins reload` applies code but NOT config changes —
+  config edits need a gateway restart.**
 
 ## Agent tools
 
