@@ -44,6 +44,36 @@ So first boot = inert mock. The onboarding sequence to reach real co-signing:
    bridge errors refuse the request; the plugin never silently falls back to
    software signing. Details in Security modes (next section).
 
+## Switching key sources (software ↔ optiga)
+
+Both backends can stay configured; one plugin setting chooses which is active.
+Each backend signs only Safes where **its** address is an owner — so a switch
+chooses which Safe the plugin serves (chip proxy seat vs. software EOA seat),
+not just which key material signs.
+
+**Switch to the secret-store / software key** (`COSIGN_SIGNING_KEY`, the
+pre-hardware path):
+
+1. `plugins.entries.cosign-gate.config.signerBackend` → `"software"`
+2. Remove the `optiga` config sub-block (save a copy first if you want it
+   preserved — config files don't take comments)
+3. Ensure `COSIGN_SIGNING_KEY` is wired: secret system → gateway env. If it
+   was added after the last gateway boot, the restart in the next step wires it
+4. **Restart the gateway** (reload does not apply config changes — documented
+   below). No pending approval card at that moment; a restart voids live grants
+   and pending cards by design
+5. Verify: `cosign_signer_info` must show `adapterType: "software"`, the exact
+   co-signer address you expect, and the security-mode label, before the first
+   real request
+6. Dry-run: feed a safeTxHash from a Safe where that key is an owner; expect
+   the full card → tap → service-verified flow as before
+
+**Switch to the chip (optiga)**: same six steps in reverse — flip
+`signerBackend` to `"optiga"`, restore the `optiga` block, restart, and verify
+`cosign_signer_info` shows `adapterType: "optiga"` + `hardwareAttestation:
+true` before the first real request. Both Safe seats can remain owners
+indefinitely; the unused one is simply dormant.
+
 ## Quickstart (minimal install)
 
 1. **Load the plugin** — add to `~/.openclaw/openclaw.json`:
