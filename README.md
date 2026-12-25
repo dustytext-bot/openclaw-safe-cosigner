@@ -372,17 +372,17 @@ Diagnostic levers:
 
 ## Acknowledgments
 
-**[wedgie-dev](https://github.com/clawdbotatg/wedgie-dev)** — the working
-reference implementation that made this plugin's hardware path possible. The
-wedge device ran the OPTIGA Trust M daily before we wrote a line:
-its MicroPython integration (wake-up/packet framing, hash→sign flow, timeouts,
-error handling) is what this plugin's chip adapter learned from; its
-"device works out the hash itself" principle became this plugin's
-digest-recompute-inside-the-adapter rule; its documented host-verify recipe
-(pyca `Prehashed(SHA256)`) is why the plugin verifies like it does; and its
-`wedgie-pqsafe` explored the post-quantum path (leanSPHINCS + Safe
+**[wedgie-dev](https://github.com/clawdbotatg/wedgie-dev)** — gave us all the
+details on doing OPTIGA Trust M key signing. The wedge device ran the chip
+daily before we wrote a line, and its MicroPython integration is where every
+practical piece came from: wake-up/packet framing on i2c, the hash→sign flow,
+timeouts and error handling, the WebAuthn digest wrapper, the
+pyca `Prehashed(SHA256)` host-verify recipe, measured chip timings
+(sign ~140 ms / verify ~190 ms / genkey ~157 ms), and the
+"device works out the hash itself" principle this plugin's adapter follows.
+Its `wedgie-pqsafe` also mapped the post-quantum path (leanSPHINCS + Safe
 contract-owner participation) recorded in our design notes. Not forked —
-studied. The Trust M backend would have taken far longer without it.
+studied. Without wedgie, the Trust M backend would not exist in this form.
 
 ## Not included (deliberately)
 
