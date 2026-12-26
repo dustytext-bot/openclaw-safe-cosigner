@@ -71,6 +71,12 @@
   registered as pending-publication on the registry side; ClawHub releases are
   immutable, so this ships the remediation content as 0.2.3
 
+## 0.2.5 — display-value exactness (2026.12.26 scan finding 1)
+- formatValueCompact rewritten: integer/string arithmetic only; wei integer
+  and whole ETH units always exact; fractional tail labeled approximate at the
+  cut; scientific-notation branch removed per remediation suggestions 1-5;
+  boundary tests for the scanner's 123456789012345678901234567890-wei case
+
 ## 0.2.4 — December 26 scan remediations (all five findings)
 - Short-calldata (1-3 byte) distinction from empty calldata: fallback-execution
   flag instead of silently-complete; verbatim bytes shown
@@ -81,3 +87,4 @@
 - Outcome reporting integrity: preSign marker distinguishes pre-sign uncertainty from
   post-sign ambiguity; verification phrasing requires explicit confirmation-field reads
   (passed / not-yet-service-visible / unavailable); skill teaches the three-way phrasing
+

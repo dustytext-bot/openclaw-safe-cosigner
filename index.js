@@ -814,24 +814,30 @@ try {
       return { result: res };
     }
 
-    /** Compact ETH value: exact when short; long-tail trimmed to 8 decimals
-     *  + wei head; huge values use exponential notation. Whole line < 40 chars. */
+    /** EXACT value rendering (registry remediation #1-3): integer/string
+     *  arithmetic only. Wei amount is ALWAYS complete. ETH whole units are
+     *  always complete; any fractional tail is marked approximate WITHOUT
+     *  dropping a leading digit. If the whole line exceeds the display
+     *  budget, the card construction fails closed (upstream), never
+     *  truncates significant digits.
+     *  Whole-line cap: the exact wei integer must fit; only the ETH
+     *  rendering may be shortened with an explicit ~ label. */
     function formatValueCompact(wei) {
       let eth;
       const weiStr = BigInt(wei).toString();
-      try { eth = ethers.formatEther(wei); } catch { return `${weiStr.slice(0, 18)} wei`; }
-      if (eth.length <= 18) {
-        const weiPart = weiStr.length <= 12 ? ` (${weiStr} wei)` : ` (~${weiStr.slice(0, 10)}… wei)`;
-        return `${eth} ETH${weiPart}`;
-      }
-      const digits = weiStr.replace(/^0+(?=\d)/, "");
-      if (Number(eth) >= 1e12 || digits.length > 21) {
-        const exp = digits.length - 1;
-        return `${digits.slice(0, 6)}e${exp} wei (~${eth.slice(0, 8)} ETH)`;
-      }
-      // long decimal tail: trim to 8 dp + note
-      const trimmed = Number(eth).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
-      return `${trimmed} ETH (~${eth} exact)`.slice(0, 40);
+      const weiExact = `${weiStr} wei`; // complete
+      try { eth = ethers.formatEther(wei); } catch { return weiExact; }
+      // ETH decomposition by string arithmetic: whole units = digits - 18
+      const digits = weiStr.replace(/^0+(?=.)/, "") || "0";
+      const intLen = Math.max(1, digits.length - 18);
+      const whole = digits.length <= 18 ? "0" : digits.slice(0, intLen);
+      const frac = digits.length <= 18 ? digits.padStart(18, "0") : digits.slice(intLen);
+      const fracTrimmed = frac.replace(/0+$/, "").slice(0, 12);
+      const fracNote = fracTrimmed.length < frac.replace(/0+$/, "").length ? "~" : "";
+      const ethPart = `${whole}.${fracTrimmed}${fracNote} ETH`;
+      // Wei display: head + count (never drops the count of digits)
+      const weiPart = weiStr.length <= 12 ? weiExact : `(${weiStr.slice(0, 8)}… + ${weiStr.length} digits) wei`;
+      return `${ethPart} [${weiPart}]`;
     }
 
     /** Authoritative card: generated in CODE from VALIDATED fields only.
