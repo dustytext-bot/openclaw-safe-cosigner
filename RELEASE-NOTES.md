@@ -76,3 +76,15 @@
   and whole ETH units always exact; fractional tail labeled approximate at the
   cut; scientific-notation branch removed per remediation suggestions 1-5;
   boundary tests for the scanner's 123456789012345678901234567890-wei case
+
+## 0.2.4 — December 26 scan remediations (all five findings)
+- Short-calldata (1-3 byte) distinction from empty calldata: fallback-execution
+  flag instead of silently-complete; verbatim bytes shown
+- Refund disclosure now includes refundToken (gasToken) so the repaid asset is visible
+- All security-critical state writes awaited; approval-slot persistence failure blocks the gate (fail closed)
+- Expected-state transitions: validation completion cannot resurrect a cancelled request
+- Reconcile flow: network calls outside the state lock, conditional re-apply inside a fresh lock
+- Outcome reporting integrity: preSign marker distinguishes pre-sign uncertainty from
+  post-sign ambiguity; verification phrasing requires explicit confirmation-field reads
+  (passed / not-yet-service-visible / unavailable); skill teaches the three-way phrasing
+
