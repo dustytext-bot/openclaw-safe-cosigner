@@ -66,6 +66,11 @@ export function buildTxSummary(tx) {
   const dataBytes = dataHex === "0x" ? 0 : (dataHex.length - 2) / 2;
   let decoded = null;
   let decodeComplete = false;
+  // Empty calldata: nothing to decode, decode IS complete by definition
+  if (dataBytes < 4) {
+    decodeComplete = true;
+    decoded = null;
+  }
   if (dataBytes >= 4) {
     const selector = dataHex.slice(0, 10).toLowerCase();
     const known = SELECTORS[selector];
