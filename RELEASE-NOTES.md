@@ -70,3 +70,9 @@
 - Version bump required because the earlier 0.2.2 attempt (pre-merge) was
   registered as pending-publication on the registry side; ClawHub releases are
   immutable, so this ships the remediation content as 0.2.3
+
+## 0.2.5 — display-value exactness (2026.12.26 scan finding 1)
+- formatValueCompact rewritten: integer/string arithmetic only; wei integer
+  and whole ETH units always exact; fractional tail labeled approximate at the
+  cut; scientific-notation branch removed per remediation suggestions 1-5;
+  boundary tests for the scanner's 123456789012345678901234567890-wei case
