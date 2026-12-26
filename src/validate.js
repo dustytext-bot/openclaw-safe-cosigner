@@ -121,7 +121,8 @@ export function buildTxSummary(tx) {
   }
   if (BigInt(tx.safeTxGas ?? 0) !== 0n || BigInt(tx.baseGas ?? 0) !== 0n || BigInt(tx.gasPrice ?? 0) !== 0n ||
       (tx.refundReceiver && tx.refundReceiver !== ZERO_ADDRESS)) {
-    flags.push(`nonzero gas refund fields: safeTxGas=${tx.safeTxGas}, baseGas=${tx.baseGas}, gasPrice=${tx.gasPrice}, refundReceiver=${tx.refundReceiver}, refundToken(gasToken)=${tx.gasToken}`);
+    flags.push(`⚠ GAS-REFUND DRAIN VECTOR: signature pays refund in ${tx.gasToken === ZERO_ADDRESS ? 'Native ETH (Safe ETH balance)' : `token ${tx.gasToken} (Safe token balance)`} to refundReceiver ${tx.refundReceiver} at gasPrice ${tx.gasPrice} — verify refundReceiver is YOURS or a trusted payout address, since a malicious receiver drains the Safe token balance without an on-chain call.`);
+    flags.push(`refund detail: safeTxGas=${tx.safeTxGas}, baseGas=${tx.baseGas}, gasPrice=${tx.gasPrice}, refundToken(gasToken)=${tx.gasToken}, refundReceiver=${tx.refundReceiver}`);
   }
   if (!ethers.isAddress(tx.to)) {
     throw new SafeValidationError("invalid-recipient", `recipient ${tx.to} is not an address`);

@@ -263,12 +263,12 @@ test("boundary: long ints, refunds, authority ops — mandatory fields survive i
   assert.equal(sum.decoded.params[0], ethers.MaxUint256.toString(), "extreme int preserved verbatim");
   // Authority + refund warnings present
   assert.ok(sum.flags.some((f) => /AUTHORITY-CHANGING/.test(f)));
-  assert.ok(sum.flags.some((f) => /nonzero gas refund/.test(f)));
+  assert.ok(sum.flags.some((f) => /GAS-REFUND DRAIN VECTOR/.test(f) && /refund detail:/.test(sum.flags.join(" "))));
   // Delegatecall + refund combo also keeps decodeComplete=false with flags
   const d2 = buildTxSummary({ ...sum.txForTest?.() ?? {}, to: "0x" + "44".repeat(20), value: "0", data: "0xdeadbeef" + "22".repeat(32), operation: 1, safeTxGas: 5, baseGas: 7, gasPrice: "2", gasToken: ethers.ZeroAddress, refundReceiver: ethers.Wallet.createRandom().address, nonce: 10 });
   assert.ok(d2.flags.some((f) => /DELEGATECALL/.test(f)));
   assert.ok(d2.flags.some((f) => /NOT FULLY DECODED/.test(f)));
-  assert.ok(d2.flags.some((f) => /nonzero gas refund/.test(f)));
+  assert.ok(d2.flags.some((f) => /GAS-REFUND DRAIN VECTOR/.test(f)));
 });
 
 test("hook card boundary: description against hook-returned payload (remediation #6)", async () => {
@@ -370,7 +370,7 @@ test("hook card boundary: description against hook-returned payload (remediation
     const desc = out.requireApproval.description;
     assert.match(desc, /Action: DELEGATECALL/);
     assert.match(desc, /UNKNOWN selector/);
-    assert.match(desc, /nonzero gas refund/);
+    assert.match(desc, /GAS-REFUND DRAIN VECTOR/);
     assert.match(desc, /Decode: INCOMPLETE/);
   }
 
