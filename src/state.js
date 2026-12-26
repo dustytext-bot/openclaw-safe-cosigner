@@ -117,6 +117,24 @@ export class StateStore {
     return request;
   }
 
+  /**
+   * Expected-state transition (registry finding): applies patch ONLY if the
+   * current on-disk state matches `expected`. Prevents a late in-flight
+   * validation from overwriting a terminal `cancelled` record.
+   * Returns the updated record, or null when the expectation did not hold.
+   */
+  async updateIfState(requestId, expected, patch) {
+    const out = await this.#locked((data) => {
+      const cur = data.requests[requestId];
+      if (!cur) return null;
+      if (cur.state !== expected) return null;
+      data.requests[requestId] = { ...cur, ...patch, updatedAt: new Date().toISOString() };
+      return data.requests[requestId];
+    });
+    this._load();
+    return out;
+  }
+
   async update(requestId, patch) {
     const out = await this.#locked((data) => {
       const cur = data.requests[requestId];
@@ -234,29 +252,40 @@ export class StateStore {
   }
 
   /**
-   * Reconcile an ambiguous submission WITHOUT signing: mark submitted only
-   * when the service reports THIS cosigner's confirmation for the exact tx.
-   * Caller supplies a serviceVisibleConfirmation(safeTxHash, cosigner) => boolean.
-   * Returns reconciliation outcome; never authorizes signing.
+   * Reconcile an ambiguous submission WITHOUT signing (registry finding F4:
+   * network calls must NOT hold the state lock — a 30 s fetch inside a
+   * 15 s-lease lock let another process steal it and corrupt the record).
+   * Flow: check visibility OUTSIDE the lock, then a fresh locked apply
+   * against the on-disk record (expected-state guarded).
    */
-  async reconcileSubmitted(requestId, serviceVisibleConfirmation) {
-    const out = await this.#locked(async (data) => {
+  async reconcileSubmitted(requestId, serviceVisibleConfirmation, serviceUrlOverride) {
+    const snapshot = this.get(requestId);
+    if (!snapshot) throw new Error(`unknown request ${requestId}`);
+    if (!["signed", "uncertain", "signing"].includes(snapshot.state)) {
+      return { reconciled: false, reason: `state ${snapshot.state} needs no reconciliation` };
+    }
+    const visible = await serviceVisibleConfirmation(
+      snapshot.safeTxHash,
+      snapshot.validated?.cosigner,
+    );
+    if (!visible) return { reconciled: false, reason: "cosigner confirmation not service-visible" };
+    const out = await this.#locked((data) => {
       const cur = data.requests[requestId];
-      if (!cur) throw new Error(`unknown request ${requestId}`);
+      if (!cur) return null;
+      // Conditional apply: only still in an ambiguous state, cosigner unchanged.
       if (!["signed", "uncertain", "signing"].includes(cur.state)) {
-        return { reconciled: false, reason: `state ${cur.state} needs no reconciliation` };
+        return { reconciled: false, reason: `state changed to ${cur.state} during fetch` };
       }
-      const visible = await serviceVisibleConfirmation(cur.safeTxHash, cur.validated?.cosigner);
-      if (visible) {
-        data.requests[requestId] = {
-          ...cur,
-          state: "submitted",
-          submission: { ...(cur.submission ?? {}), reconciledAt: new Date().toISOString() },
-          updatedAt: new Date().toISOString(),
-        };
-        return { reconciled: true, state: "submitted" };
+      if (String(cur.validated?.cosigner ?? "").toLowerCase() !== String(snapshot.validated.cosigner).toLowerCase()) {
+        return { reconciled: false, reason: "record changed during fetch (cosigner mismatch)" };
       }
-      return { reconciled: false, reason: "cosigner confirmation not service-visible" };
+      data.requests[requestId] = {
+        ...cur,
+        state: "submitted",
+        submission: { ...(cur.submission ?? {}), reconciledAt: new Date().toISOString() },
+        updatedAt: new Date().toISOString(),
+      };
+      return { reconciled: true, state: "submitted" };
     });
     this._load();
     return out;
