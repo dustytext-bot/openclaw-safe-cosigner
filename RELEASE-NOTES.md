@@ -70,3 +70,14 @@
 - Version bump required because the earlier 0.2.2 attempt (pre-merge) was
   registered as pending-publication on the registry side; ClawHub releases are
   immutable, so this ships the remediation content as 0.2.3
+
+## 0.2.4 — December 26 scan remediations (all five findings)
+- Short-calldata (1-3 byte) distinction from empty calldata: fallback-execution
+  flag instead of silently-complete; verbatim bytes shown
+- Refund disclosure now includes refundToken (gasToken) so the repaid asset is visible
+- All security-critical state writes awaited; approval-slot persistence failure blocks the gate (fail closed)
+- Expected-state transitions: validation completion cannot resurrect a cancelled request
+- Reconcile flow: network calls outside the state lock, conditional re-apply inside a fresh lock
+- Outcome reporting integrity: preSign marker distinguishes pre-sign uncertainty from
+  post-sign ambiguity; verification phrasing requires explicit confirmation-field reads
+  (passed / not-yet-service-visible / unavailable); skill teaches the three-way phrasing
