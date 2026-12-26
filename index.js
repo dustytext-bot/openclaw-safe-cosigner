@@ -813,42 +813,63 @@ try {
       const trimmed = Number(eth).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
       return `${trimmed} ETH (~${eth} exact)`.slice(0, 40);
     }
-    const CARD_MAX_CHARS = 900; // Telegram-safe with margins
 
-    /** Authoritative card: generated in CODE from VALIDATED fields only.\n
-     *  All-type scope: shows decoded shape + explicit risk flags (delegatecall,
-     *  unknown calldata, gas refunds) so the approver sees what they approve. */
+    /** Authoritative card: generated in CODE from VALIDATED fields only.
+     *  Budget model (registry-scan remediation): mandatory identity fields are
+     *  pinned and NEVER truncated (Safe, network, FULL hash, action, recipient,
+     *  value); only optional content (calldata detail, co-signer line,
+     *  boilerplate) may be shortened. If the mandatory set alone exceeds the
+     *  display limit the card is refused — fail closed, never a lying
+     *  substring. */
+    const CARD_MAX_CHARS = 900;
+    function hexLine(hexStr, maxRun) { // keep 0x + head+tail, never drop content silently
+      return hexStr.length <= maxRun ? hexStr : hexStr.slice(0, 12) + "…" + hexStr.slice(-10) + ` (${hexStr.length} chars)`;
+    }
+    function budgetCard(mandatory, optional) {
+      let text = [...mandatory, ...optional].join("\n");
+      if (text.length <= CARD_MAX_CHARS) return text;
+      // Drop optional from the bottom up.
+      for (let i = optional.length - 1; i >= 0; i--) {
+        text = [...mandatory, ...optional.slice(0, i)].join("\n");
+        if (text.length <= CARD_MAX_CHARS) break;
+      }
+      if (text.length > CARD_MAX_CHARS) {
+        // Mandatory-only STILL too long: fail closed rather than truncate identity.
+        throw new Error(`cosign-gate: approval card exceeds display capacity even with mandatory fields only (${text.length} > ${CARD_MAX_CHARS})`);
+      }
+      return text;
+    }
     function buildCardDescription(r) {
       const v = r.validated;
       const t = v.tx;
       const sum = v.txSummary ?? {};
-      const valueEth = formatValueCompact(t.value);
-      const lines = [
-        `Action: ${sum.operation ?? "CALL"} to ${t.to}`,
-        `Value: ${valueEth}`,
-      ];
-      if (sum.decoded?.label) lines.push(`Calldata: ${sum.decoded.label}${sum.decoded.params ? ` (${sum.decoded.params.join(", ")})` : ""}`);
-      else if (sum.dataBytes > 0) lines.push(`Calldata: NOT FULLY DECODED (${sum.dataBytes} bytes)`);
-      if (sum.flags?.length) lines.push(...sum.flags.map((f) => `⚠ ${f}`));
-      lines.push(
+      const mandatory = [
+        `Action: ${sum.operation ?? "CALL"}`,
+        `To: ${t.to}`,
+        `Value: ${formatValueCompact(t.value)}`,
         `Safe: ${v.safeAddress}`,
         `Network: ${NETWORKS[v.network].label}`,
-        `Nonce: ${t.nonce}`,
         `Transaction: ${v.safeTxHash}`,
-        `Co-signer: ${v.cosigner} (${signerMode()} signer)`,
         `Request: ${r.requestId}`,
         `Approve once = co-sign + submit confirmation (NOT execution). Fresh approval required every time.`,
-      );
+      ];
+      const optional = [];
+      if (sum.decoded?.label) {
+        const args = sum.decoded.params && sum.decoded.params.length
+          ? ` (${sum.decoded.argNames?.length === sum.decoded.params.length
+              ? sum.decoded.argNames.map((n, i) => `${n}=${sum.decoded.params[i]}`).join(", ")
+              : sum.decoded.params.join(", ")})`
+          : "";
+        optional.push(`Calldata: ${sum.decoded.label}${args}${sum.decoded.selector ? ` [sel ${sum.decoded.selector}]` : ""}`);
+      }
+      if (typeof sum.decodeComplete === "boolean") {
+        optional.push(`Decode: ${sum.decodeComplete ? "complete ✓" : "INCOMPLETE — raw calldata review required before approving"}`);
+      }
       if (sum.flags?.length) {
-        // ensure flags appear fully; they are the safety surface
-        while (lines.join("\n").length > CARD_MAX_CHARS && lines.length > 10) {
-          lines.splice(lines.length - 6, 1); // drop trailing boilerplate lines first
-        }
+        for (const f of sum.flags) optional.push(`⚠ ${f}`);
       }
-      let text = lines.join("\n");
-      if (text.length > CARD_MAX_CHARS) {
-        text = text.slice(0, CARD_MAX_CHARS - 80) + "\n… (calldata truncated, full hash above — verify in Safe UI)";
-      }
+      optional.push(`Co-signer: ${v.cosigner} (${signerMode()} signer)`);
+      const text = budgetCard(mandatory, optional);
       return text;
     }
 

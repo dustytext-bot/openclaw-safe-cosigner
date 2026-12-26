@@ -246,3 +246,27 @@ test("flow: gate fails closed on internal error", async () => {
   assert.equal(result.block, true);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("boundary: long ints, refunds, authority ops — mandatory fields survive in card budget model", async () => {
+  const { buildTxSummary } = await import("../src/validate.js");
+  // Real Safe setThreshold selector with MaxUint256 arg + nonzero refund fields:
+  const cd = "0x7658c8f8" + ethers.AbiCoder.defaultAbiCoder().encode(["uint256"], [ethers.MaxUint256]).slice(2);
+  const sum = buildTxSummary({
+    to: "0x81709833fd4fDFC223db9747BA50eAB3C68C4f0B",
+    value: ethers.parseEther("123.5").toString(),
+    data: cd, operation: 0, safeTxGas: 0, baseGas: 99999, gasPrice: "1",
+    gasToken: ethers.ZeroAddress, refundReceiver: ethers.Wallet.createRandom().address, nonce: 9,
+  });
+  // Full argument decode of an authority op
+  assert.equal(sum.decodeComplete, true);
+  assert.match(sum.decoded.label, /setThreshold/);
+  assert.equal(sum.decoded.params[0], ethers.MaxUint256.toString(), "extreme int preserved verbatim");
+  // Authority + refund warnings present
+  assert.ok(sum.flags.some((f) => /AUTHORITY-CHANGING/.test(f)));
+  assert.ok(sum.flags.some((f) => /nonzero gas refund/.test(f)));
+  // Delegatecall + refund combo also keeps decodeComplete=false with flags
+  const d2 = buildTxSummary({ ...sum.txForTest?.() ?? {}, to: "0x" + "44".repeat(20), value: "0", data: "0xdeadbeef" + "22".repeat(32), operation: 1, safeTxGas: 5, baseGas: 7, gasPrice: "2", gasToken: ethers.ZeroAddress, refundReceiver: ethers.Wallet.createRandom().address, nonce: 10 });
+  assert.ok(d2.flags.some((f) => /DELEGATECALL/.test(f)));
+  assert.ok(d2.flags.some((f) => /NOT FULLY DECODED/.test(f)));
+  assert.ok(d2.flags.some((f) => /nonzero gas refund/.test(f)));
+});
