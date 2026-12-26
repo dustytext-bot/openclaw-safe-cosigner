@@ -674,8 +674,11 @@ try {
   await revalidateBeforeSigning(request);
 } catch (err) {
   const definite = err?.code === "COSIGN_REVALIDATE_DEFINITE";
+  // F5 (outcome integrity): pre-sign revalidation failure — signing was NOT
+  // started. The uncertain state must carry the distinction explicitly.
   stateStore.update(requestId, {
     state: definite ? "validation_failed" : "uncertain",
+    preSign: true,
     error: { reason: "pre-sign-revalidation", definite, message: String(err?.message ?? "").slice(0, 300) },
   });
   return fail(
@@ -693,7 +696,7 @@ if (approval.boundHash !== requestRef) return fail("Signing blocked: approval bi
 if (approval.configVersion !== request.configVersion) return fail("Signing blocked: configuration changed since approval.");
 if (v.safeTxHash !== request.safeTxHash) return fail("Signing blocked: validated record mutated after approval.");
 
-stateStore.update(requestId, { state: "signing" });
+await stateStore.update(requestId, { state: "signing" });
 
 try {
   const signingRequest = {
@@ -713,7 +716,7 @@ try {
     throw new SignerError(`identity-mismatch: signed by ${signedBy}, expected ${v.cosigner}`);
   }
   if (mock) warn("cosign-gate: MOCK signature produced (demo only, not on-chain valid)");
-  stateStore.update(requestId, { state: "signed", signature: { at: new Date().toISOString(), mock: !!mock } });
+  await stateStore.update(requestId, { state: "signed", signature: { at: new Date().toISOString(), mock: !!mock } });
 
   // Submission = CONFIRMATION only; never execution.
   try {
@@ -736,7 +739,7 @@ try {
     } catch (err) {
       warn(`cosign-gate: post-submit verification pending: ${err?.message}`);
     }
-    stateStore.update(requestId, { state: "submitted", submission: { submitted: true, ...submitted, verified } });
+    await stateStore.update(requestId, { state: "submitted", submission: { submitted: true, ...submitted, verified } });
     return ok(
       `Co-signed and confirmation submitted. Request: ${requestId}\nTransaction: ${request.safeTxHash}\n` +
         `Verification: ${JSON.stringify(verified ?? "pending service refresh")}\n` +
@@ -766,7 +769,12 @@ try {
     function reportTerminalOutcome(requestId, r) {
       if (r.state === "submitted") {
         const submittedAt = r.submission?.submittedAt ?? "unknown time";
-        const verified = r.submission?.verified ? "verification: passed" : "verification: recorded";
+        // F5: explicit verification-field inspection (object truthiness lies)
+        const ver = r.submission?.verified ?? null;
+        const verified =
+          ver && ver.cosignerConfirmed === true ? "verification: passed (cosigner confirmation service-visible)"
+          : ver && ver.cosignerConfirmed === false ? "verification: NOT yet service-visible — check the Safe UI/status before acting"
+          : "verification: unavailable (service did not return a verification result)";
         const sigShort = r.signature ? "signature produced" : "signature retained";
         const execHash = r.submission?.serviceResponse?.transactionHash ?? "see Safe UI queue";
         return ok(

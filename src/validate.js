@@ -66,10 +66,19 @@ export function buildTxSummary(tx) {
   const dataBytes = dataHex === "0x" ? 0 : (dataHex.length - 2) / 2;
   let decoded = null;
   let decodeComplete = false;
-  // Empty calldata: nothing to decode, decode IS complete by definition
-  if (dataBytes < 4) {
+  // Zero-length calldata: nothing to decode, complete by definition.
+  // 1-3 byte calldata is NOT complete: it triggers the target contract's
+  // fallback — shown verbatim + flagged (registry scan finding).
+  if (dataBytes === 0) {
     decodeComplete = true;
     decoded = null;
+  } else if (dataBytes < 4) {
+    decoded = {
+      selector: dataHex,
+      label: `SHORT CALLEDATA (${dataBytes} byte${dataBytes > 1 ? "s" : ""}) — invokes target contract FALLBACK`,
+      params: null,
+    };
+    flags.push(`SHORT (1-3 byte) calldata may execute the target contract's FALLBACK function — verbatim bytes: ${dataHex}`);
   }
   if (dataBytes >= 4) {
     const selector = dataHex.slice(0, 10).toLowerCase();
@@ -112,7 +121,7 @@ export function buildTxSummary(tx) {
   }
   if (BigInt(tx.safeTxGas ?? 0) !== 0n || BigInt(tx.baseGas ?? 0) !== 0n || BigInt(tx.gasPrice ?? 0) !== 0n ||
       (tx.refundReceiver && tx.refundReceiver !== ZERO_ADDRESS)) {
-    flags.push(`nonzero gas refund fields: safeTxGas=${tx.safeTxGas}, baseGas=${tx.baseGas}, gasPrice=${tx.gasPrice}, refundReceiver=${tx.refundReceiver}`);
+    flags.push(`nonzero gas refund fields: safeTxGas=${tx.safeTxGas}, baseGas=${tx.baseGas}, gasPrice=${tx.gasPrice}, refundReceiver=${tx.refundReceiver}, refundToken(gasToken)=${tx.gasToken}`);
   }
   if (!ethers.isAddress(tx.to)) {
     throw new SafeValidationError("invalid-recipient", `recipient ${tx.to} is not an address`);
