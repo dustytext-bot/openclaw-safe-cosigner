@@ -52,3 +52,16 @@
 - Safe-config selectors decoded explicitly with warnings in plain words:
   removeOwner/addOwner/changeOwner/setThreshold/setGuard/enableModule/etc.
   (an owner-change card now says it removes an owner, not "unknown 0xe318b52b")
+
+## 0.2.2 — registry scan remediations
+- (A) Approval-card budget model: mandatory identity fields (Safe, network,
+  FULL hash, action, recipient, value, request ID) are never truncated;
+  only optional content may shorten; fail-closed if mandatory-only exceeds
+  display capacity (no more "full hash above" truncation lies)
+- (B) Full argument decode for authority-changing Safe ops (removeOwner,
+  execTransaction, setThreshold, addOwnerWithThreshold, changeOwner,
+  setFallbackHandler, setGuard, enableModule, approveHash) with arg names;
+  explicit three-state decode status (complete / INCOMPLETE / UNKNOWN) on
+  the card; AUTHORITY-CHANGING + do-not-approve-without-review flags
+- Boundary regression tests: MaxUint256 args preserved, refund flags,
+  delegatecall+unknown combos

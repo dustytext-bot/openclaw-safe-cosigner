@@ -12,6 +12,7 @@ import { StateStore } from "./src/state.js";
 import { NETWORKS, parseSafeTxLink, resolveNetworkHint, SUPPORTED_NETWORK_LABELS } from "./src/networks.js";
 import { validateProposal, SafeValidationError } from "./src/validate.js";
 import { SoftwareSignerAdapter, MockSignerAdapter, SignerError } from "./src/signers.js";
+import { OptigaTrustMAdapter } from "./src/signers-optiga.js";
 import { submitConfirmation, verifySubmitted } from "./src/submit.js";
 import { getMultisigTransaction } from "./src/rest.js";
 import { readFileSync, existsSync, statSync } from "node:fs";
@@ -58,11 +59,40 @@ export default definePluginEntry({
     // ---- signer ----
     let realAdapter = null;
     const mockAdapter = new MockSignerAdapter(null, log);
-    const signerMode = () => (realAdapter ? "software" : "mock");
+    const signerMode = () => (realAdapter ? (realAdapter.adapterType ?? "software") : "mock");
     const signerIdentity = () => (realAdapter ?? mockAdapter).getIdentity();
     const signWithSigner = (req, auth) => (realAdapter ?? mockAdapter).requestSignature(req, auth);
 
     function loadSigner() {
+      // Backend selection: cfg.signerBackend ("software" default | "optiga").
+      // Software path: COSIGN_SIGNING_KEY env or cfg.signingKeyFile (0600-checked).
+      // Optiga path: cfg.optiga { slot, pubkeyFile, signerAddress, python?, bridge?, rpId?, origin? }
+      //   — chip-backed contract-signature owner; no key material involved.
+      if ((cfg.signerBackend ?? "software") === "optiga") {
+        try {
+          const opt = cfg.optiga ?? {};
+          const adapter = new OptigaTrustMAdapter(log);
+          adapter.configure({
+            slot: opt.slot ?? 0xe0f2,
+            pubkeyFile: opt.pubkeyFile,
+            signerAddress: opt.signerAddress,
+            python: opt.python,
+            bridge: opt.bridge,
+            rpId: opt.rpId,
+            origin: opt.origin,
+          });
+          realAdapter = adapter;
+          const id = adapter.getIdentity();
+          log(`cosign-gate: OPTIGA Trust M signer active (slot ${id.chipSlot}, signer ${id.signerProxy}, contract-signature owner)`);
+          return;
+        } catch (err) {
+          warn(`cosign-gate: optiga signer init failed: ${err?.message} — falling through to software/mock selection, NO silent chip fallback once optiga is configured`);
+          // Fail closed: if the owner asked for the chip, do NOT quietly fall back
+          // to a software wallet key. Leave realAdapter unset => mock (disabled) mode.
+          log("cosign-gate: optiga backend requested but unavailable — signer is DISABLED (mock), not silently swapped to software");
+          return;
+        }
+      }
       // Key sources (in order): COSIGN_SIGNING_KEY env (set via the OpenClaw
       // secret system), then cfg.signingKeyFile (restricted, 0600-checked).
       // Key material is never persisted or logged by this plugin.
@@ -344,9 +374,11 @@ export default definePluginEntry({
               ...id,
               mode,
               securityMode:
-                mode === "software"
-                  ? "simple: same-machine key; an agent able to read the key and run arbitrary code could bypass the plugin — workflow enforcement only"
-                  : "mock: demo only, produces non-valid markers, not production",
+                mode === "optiga"
+                  ? "chip-backed: P-256 key in OPTIGA Trust M (non-exportable), digest recomputed + signature locally verified per request, contract-signature owner — no host key material exists"
+                  : mode === "software"
+                    ? "simple: same-machine key; an agent able to read the key and run arbitrary code could bypass the plugin — workflow enforcement only"
+                    : "mock: demo only, produces non-valid markers, not production",
             },
             null,
             2,
@@ -781,42 +813,63 @@ try {
       const trimmed = Number(eth).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
       return `${trimmed} ETH (~${eth} exact)`.slice(0, 40);
     }
-    const CARD_MAX_CHARS = 900; // Telegram-safe with margins
 
-    /** Authoritative card: generated in CODE from VALIDATED fields only.\n
-     *  All-type scope: shows decoded shape + explicit risk flags (delegatecall,
-     *  unknown calldata, gas refunds) so the approver sees what they approve. */
+    /** Authoritative card: generated in CODE from VALIDATED fields only.
+     *  Budget model (registry-scan remediation): mandatory identity fields are
+     *  pinned and NEVER truncated (Safe, network, FULL hash, action, recipient,
+     *  value); only optional content (calldata detail, co-signer line,
+     *  boilerplate) may be shortened. If the mandatory set alone exceeds the
+     *  display limit the card is refused — fail closed, never a lying
+     *  substring. */
+    const CARD_MAX_CHARS = 900;
+    function hexLine(hexStr, maxRun) { // keep 0x + head+tail, never drop content silently
+      return hexStr.length <= maxRun ? hexStr : hexStr.slice(0, 12) + "…" + hexStr.slice(-10) + ` (${hexStr.length} chars)`;
+    }
+    function budgetCard(mandatory, optional) {
+      let text = [...mandatory, ...optional].join("\n");
+      if (text.length <= CARD_MAX_CHARS) return text;
+      // Drop optional from the bottom up.
+      for (let i = optional.length - 1; i >= 0; i--) {
+        text = [...mandatory, ...optional.slice(0, i)].join("\n");
+        if (text.length <= CARD_MAX_CHARS) break;
+      }
+      if (text.length > CARD_MAX_CHARS) {
+        // Mandatory-only STILL too long: fail closed rather than truncate identity.
+        throw new Error(`cosign-gate: approval card exceeds display capacity even with mandatory fields only (${text.length} > ${CARD_MAX_CHARS})`);
+      }
+      return text;
+    }
     function buildCardDescription(r) {
       const v = r.validated;
       const t = v.tx;
       const sum = v.txSummary ?? {};
-      const valueEth = formatValueCompact(t.value);
-      const lines = [
-        `Action: ${sum.operation ?? "CALL"} to ${t.to}`,
-        `Value: ${valueEth}`,
-      ];
-      if (sum.decoded?.label) lines.push(`Calldata: ${sum.decoded.label}${sum.decoded.params ? ` (${sum.decoded.params.join(", ")})` : ""}`);
-      else if (sum.dataBytes > 0) lines.push(`Calldata: NOT FULLY DECODED (${sum.dataBytes} bytes)`);
-      if (sum.flags?.length) lines.push(...sum.flags.map((f) => `⚠ ${f}`));
-      lines.push(
+      const mandatory = [
+        `Action: ${sum.operation ?? "CALL"}`,
+        `To: ${t.to}`,
+        `Value: ${formatValueCompact(t.value)}`,
         `Safe: ${v.safeAddress}`,
         `Network: ${NETWORKS[v.network].label}`,
-        `Nonce: ${t.nonce}`,
         `Transaction: ${v.safeTxHash}`,
-        `Co-signer: ${v.cosigner} (${signerMode()} signer)`,
         `Request: ${r.requestId}`,
         `Approve once = co-sign + submit confirmation (NOT execution). Fresh approval required every time.`,
-      );
+      ];
+      const optional = [];
+      if (sum.decoded?.label) {
+        const args = sum.decoded.params && sum.decoded.params.length
+          ? ` (${sum.decoded.argNames?.length === sum.decoded.params.length
+              ? sum.decoded.argNames.map((n, i) => `${n}=${sum.decoded.params[i]}`).join(", ")
+              : sum.decoded.params.join(", ")})`
+          : "";
+        optional.push(`Calldata: ${sum.decoded.label}${args}${sum.decoded.selector ? ` [sel ${sum.decoded.selector}]` : ""}`);
+      }
+      if (typeof sum.decodeComplete === "boolean") {
+        optional.push(`Decode: ${sum.decodeComplete ? "complete ✓" : "INCOMPLETE — raw calldata review required before approving"}`);
+      }
       if (sum.flags?.length) {
-        // ensure flags appear fully; they are the safety surface
-        while (lines.join("\n").length > CARD_MAX_CHARS && lines.length > 10) {
-          lines.splice(lines.length - 6, 1); // drop trailing boilerplate lines first
-        }
+        for (const f of sum.flags) optional.push(`⚠ ${f}`);
       }
-      let text = lines.join("\n");
-      if (text.length > CARD_MAX_CHARS) {
-        text = text.slice(0, CARD_MAX_CHARS - 80) + "\n… (calldata truncated, full hash above — verify in Safe UI)";
-      }
+      optional.push(`Co-signer: ${v.cosigner} (${signerMode()} signer)`);
+      const text = budgetCard(mandatory, optional);
       return text;
     }
 

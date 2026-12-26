@@ -7,6 +7,73 @@ once per transaction from Telegram. Standalone OpenClaw plugin. **Never creates,
 executes, or proposes transactions.** Signing-key adapter interface ready for
 later hardware backends (Trust M — not yet wired).
 
+## First install: what you get by default (read this first)
+
+Out of the box — loaded but unconfigured — the plugin does this:
+
+| Behavior | Default state on first boot |
+|---|---|
+| Signing | **MOCK signer active** (demo markers, not on-chain valid). It will NOT produce real signatures and will NOT touch your Safes. |
+| Real co-signing | Refuses: `cosign_request` detects no configured key and blocks with instructions |
+| Approval cards | Not offered; nothing to authorize yet |
+| Hardware (Trust M) | **Off.** `signerBackend` defaults to `"software"`; opt-in only |
+| Agent gating | Binds to agent `main`; calls from other agents rejected |
+| Networks | Sepolia/Base/mainnet TX-service endpoints built in (no keys needed for reads) |
+| Telegram | Inert until `approvals.plugin.targets` gains a Telegram entry |
+| Transactions | NEVER creates, executes, or broadcasts anything — confirmations only |
+
+So first boot = inert mock. The onboarding sequence to reach real co-signing:
+
+1. **Pick a network + Safe**: an existing 2-of-3 Safe (threshold 2, three owners) with the co-signer listed as an owner.
+2. **Add the co-signer key** — via your secret system (`COSIGN_SIGNING_KEY`) or a 0600 key file (`signingKeyFile`). This is the only mandatory setup step.
+3. **Add approval routing** — a Telegram target in `approvals.plugin.targets` (+ your numeric TG user ID as resolver) so the card reaches you.
+4. **Restart/reload per scope** — code changes reload; **config changes need a gateway restart** (a trap documented repeatedly below).
+5. **Verify identity**: `cosign_signer_info` should show your co-signer address, `software`/`optiga` adapter, and the security-mode label — check it before the first real card.
+
+6. **Optional — upgrade custody to the OPTIGA Trust M (hardware signer):**
+   after software mode works end-to-end, switch `signerBackend` to `"optiga"`
+   and fill the `optiga` block (chip slot, pubkey file, signer proxy address
+   queried on-chain from the SafeWebAuthnSignerFactory, venv + bridge paths).
+   Provision the chip first (owner-run genkey/lock ceremony outside the
+   plugin — see the provisioning notes; the pubkey file it produces is the
+   sole identity record: back it up). Then **restart** the gateway (config
+   changes need a restart, not just a reload), and confirm with
+   `cosign_signer_info`: `adapterType: optiga`, `hardwareAttestation: true`,
+   `keyExportable: false`. From here on the co-signer key physically cannot
+   leave the chip — isolated-key custody. Fail-closed throughout: chip or
+   bridge errors refuse the request; the plugin never silently falls back to
+   software signing. Details in Security modes (next section).
+
+## Switching key sources (software ↔ optiga)
+
+Both backends can stay configured; one plugin setting chooses which is active.
+Each backend signs only Safes where **its** address is an owner — so a switch
+chooses which Safe the plugin serves (chip proxy seat vs. software EOA seat),
+not just which key material signs.
+
+**Switch to the secret-store / software key** (`COSIGN_SIGNING_KEY`, the
+pre-hardware path):
+
+1. `plugins.entries.cosign-gate.config.signerBackend` → `"software"`
+2. Remove the `optiga` config sub-block (save a copy first if you want it
+   preserved — config files don't take comments)
+3. Ensure `COSIGN_SIGNING_KEY` is wired: secret system → gateway env. If it
+   was added after the last gateway boot, the restart in the next step wires it
+4. **Restart the gateway** (reload does not apply config changes — documented
+   below). No pending approval card at that moment; a restart voids live grants
+   and pending cards by design
+5. Verify: `cosign_signer_info` must show `adapterType: "software"`, the exact
+   co-signer address you expect, and the security-mode label, before the first
+   real request
+6. Dry-run: feed a safeTxHash from a Safe where that key is an owner; expect
+   the full card → tap → service-verified flow as before
+
+**Switch to the chip (optiga)**: same six steps in reverse — flip
+`signerBackend` to `"optiga"`, restore the `optiga` block, restart, and verify
+`cosign_signer_info` shows `adapterType: "optiga"` + `hardwareAttestation:
+true` before the first real request. Both Safe seats can remain owners
+indefinitely; the unused one is simply dormant.
+
 ## Quickstart (minimal install)
 
 1. **Load the plugin** — add to `~/.openclaw/openclaw.json`:
@@ -54,14 +121,28 @@ including the approval card.
 - **Simple mode (default, software key on this machine):** convenient. An agent
   able to read the key and run arbitrary code could bypass the plugin. This is
   **workflow enforcement, not isolated key enforcement.**
-- **Isolated mode (future):** separate service identity owns the key/hardware;
-  agent lacks access to keys, service code, device files, authorization
-  credentials. A separate process alone is NOT isolation.
-- **Hardware extension:** `src/signers.js` defines the adapter interface
-  (`getIdentity/getCapabilities/requestSignature/cancel`, authorization bound to
-  the exact request, mock adapter for tests). Trust M note from design phase:
-  P-256 signatures need compatible contract-owner verification — not an
-  ordinary secp256k1 EOA key.
+- **Isolated mode — SHIPPED as the OPTIGA Trust M backend** (`signerBackend:
+  "optiga"`): the P-256 key lives inside the chip (non-exportable, slot-locked),
+  the agent never touches key material, and authorization is bound to the exact
+  validated request. A separate process alone is NOT isolation — the chip is.
+- **Hardware details (`src/signers-optiga.js`):** same adapter contract as the
+  software/mock signers (**getIdentity / getCapabilities / requestSignature /
+  cancel**). Sign-only — never provisions, never touches other slots. The chip
+  signs through Safe's **WebAuthn signer proxy contract** (RIP-7212
+  precompile): the plugin recomputes the SafeTx digest, wraps it into a WebAuthn
+  digest (`sha256(authenticatorData ‖ sha256(clientDataJSON))`), the chip signs
+  the wrapper (~200 ms via a Python bridge), the payload is locally
+  pre-hashed-verified against the recorded pubkey (pyca `Prehashed` —
+  `node:crypto` can't verify pre-hashed digests), and the 385-byte contract
+  signature is submitted. Proven end-to-end on Sepolia; 9 unit tests +
+  chip-in-loop suite gated behind `OPTIGA_LIVE=1`.
+- **Fail-closed, no silent fallback:** chip/bridge errors surface as request
+  errors — the plugin never degrades to software signing.
+- **Config + trap:** `signerBackend: "optiga"` + an `optiga` block (slot,
+  pubkey file, proxy address, venv/bridge paths) in the plugin config; the
+  proxy address is queried from the SafeWebAuthnSignerFactory on-chain, never
+  computed. **`openclaw plugins reload` applies code but NOT config changes —
+  config edits need a gateway restart.**
 
 ## Agent tools
 
@@ -318,6 +399,20 @@ Diagnostic levers:
 - `openclaw plugins doctor --json` — shows `register` failures verbatim
 - `~/.openclaw/plugins/cosign-gate/state.json` — per-request state machine
   (state, approval object, signature, submission)
+
+## Acknowledgments
+
+**[wedgie-dev](https://github.com/clawdbotatg/wedgie-dev)** — gave us all the
+details on doing OPTIGA Trust M key signing. The wedge device ran the chip
+daily before we wrote a line, and its MicroPython integration is where every
+practical piece came from: wake-up/packet framing on i2c, the hash→sign flow,
+timeouts and error handling, the WebAuthn digest wrapper, the
+pyca `Prehashed(SHA256)` host-verify recipe, measured chip timings
+(sign ~140 ms / verify ~190 ms / genkey ~157 ms), and the
+"device works out the hash itself" principle this plugin's adapter follows.
+Its `wedgie-pqsafe` also mapped the post-quantum path (leanSPHINCS + Safe
+contract-owner participation) recorded in our design notes. Not forked —
+studied. Without wedgie, the Trust M backend would not exist in this form.
 
 ## Not included (deliberately)
 

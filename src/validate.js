@@ -23,25 +23,26 @@ export class SafeValidationError extends Error {
 }
 
 // Known 4-byte selectors for friendly decoding (best-effort; unknown = flagged, never guessed).
+// Safe configuration + common calls: FULL argument decoding with explicit
+// decode-completeness tracking (registry scan finding: recognized labels must
+// not imply complete decoding; authority-changing args must be displayed).
 const SELECTORS = {
-  // Safe configuration functions — high-stakes, always labeled explicitly
-  "0xe318b52b": { label: "Safe removeOwner(address,uint256,uint256) — REMOVES AN OWNER FROM THE SAFE", args: null },
-  "0x00d6c32e": { label: "Safe approveHash(bytes32) — approves a Safe tx hash", args: null },
-  "0xf8dc5dd9": { label: "Safe execTransaction(...) — executes a Safe transaction", args: null },
-  "0x7658c8f8": { label: "Safe setThreshold(uint256)", args: null },
-  "0x7065cb68": { label: "Safe addOwnerWithThreshold(address,uint256)", args: null },
-  "0x173825d9": { label: "Safe changeOwner(address,address)", args: null },
-  "0xded5f860": { label: "Safe setFallbackHandler(address)", args: null },
-  "0x7de7edef": { label: "Safe setGuard(address)", args: null },
-  "0x61fe7bd1": { label: "Safe enableModule(address) — adds a module (module can execute as Safe!)", args: null },
-  "0xa9059cbb": { label: "ERC-20 transfer(address,uint256)", args: ["address", "uint256"] },
-  "0x23b872dd": { label: "ERC-20 transferFrom(address,address,uint256)", args: ["address", "address", "uint256"] },
-  "0x095ea7b3": { label: "ERC-20 approve(address,uint256)", args: ["address", "uint256"] },
-  "0x42842e0e": { label: "ERC-721 safeTransferFrom(address,address,uint256)", args: ["address", "address", "uint256"] },
-  "0x2e1a7d4d": { label: "WETH withdraw(uint256)", args: ["uint256"] },
-  "0xd0e30db0": { label: "WETH deposit()", args: [] },
-  "0x8d80ff0a": { label: "Safe MultiSend(bytes)", args: null }, // nested bytes; show raw
-  "0x6a761202": { label: "Safe execTransaction(...) — nested Safe call", args: null },
+  "0xe318b52b": { label: "Safe removeOwner — REMOVES AN OWNER FROM THIS SAFE", args: ["address", "uint256", "uint256"], argNames: ["prevOwner", "oldOwner", "newThreshold"], authority: true },
+  "0x00d6c32e": { label: "Safe approveHash — approves a hash on-chain", args: ["bytes32"], argNames: ["hashToApprove"], authority: true },
+  "0xf8dc5dd9": { label: "Safe execTransaction — EXECUTES a nested tx from this Safe", args: ["address", "uint256", "bytes", "uint8", "uint256", "uint256", "uint256", "address", "address", "bytes"], argNames: ["to", "value", "data", "operation", "safeTxGas", "baseGas", "gasPrice", "gasToken", "refundReceiver", "signatures"], authority: true, opaqueArgs: true },
+  "0x7658c8f8": { label: "Safe setThreshold — CHANGES THE SIGNATURE THRESHOLD", args: ["uint256"], argNames: ["threshold"], authority: true },
+  "0x7065cb68": { label: "Safe addOwnerWithThreshold — ADDS AN OWNER", args: ["address", "uint256"], argNames: ["owner", "threshold"], authority: true },
+  "0x173825d9": { label: "Safe changeOwner — SWAPS AN OWNER", args: ["address", "address"], argNames: ["prevOwner", "newOwner"], authority: true },
+  "0xded5f860": { label: "Safe setFallbackHandler — CHANGES THE FALLBACK HANDLER", args: ["address"], argNames: ["handler"], authority: true },
+  "0x7de7edef": { label: "Safe setGuard — SETS A GUARD (sees all future txs)", args: ["address"], argNames: ["guard"], authority: true },
+  "0x61fe7bd1": { label: "Safe enableModule — ADDS A MODULE (module can execute as this Safe)", args: ["address"], argNames: ["module"], authority: true },
+  "0xa9059cbb": { label: "ERC-20 transfer", args: ["address", "uint256"], argNames: ["to", "amount"] },
+  "0x23b872dd": { label: "ERC-20 transferFrom", args: ["address", "address", "uint256"], argNames: ["from", "to", "amount"] },
+  "0x095ea7b3": { label: "ERC-20 approve", args: ["address", "uint256"], argNames: ["spender", "amount"] },
+  "0x42842e0e": { label: "ERC-721 safeTransferFrom", args: ["address", "address", "uint256"], argNames: ["from", "to", "tokenId"] },
+  "0x2e1a7d4d": { label: "WETH withdraw", args: ["uint256"], argNames: ["amount"] },
+  "0xd0e30db0": { label: "WETH deposit", args: [] },
+  "0x8d80ff0a": { label: "Safe MultiSend — BATCH of nested calls", args: ["bytes"], argNames: ["transactions"], authority: true, opaqueArgs: true },
 };
 
 const OPERATION_NAMES = { 0: "CALL", 1: "DELEGATECALL", 2: "CREATE", 3: "CREATE2" };
@@ -64,6 +65,12 @@ export function buildTxSummary(tx) {
   const dataHex = (tx.data && tx.data !== "0x") ? tx.data : "0x";
   const dataBytes = dataHex === "0x" ? 0 : (dataHex.length - 2) / 2;
   let decoded = null;
+  let decodeComplete = false;
+  // Empty calldata: nothing to decode, decode IS complete by definition
+  if (dataBytes < 4) {
+    decodeComplete = true;
+    decoded = null;
+  }
   if (dataBytes >= 4) {
     const selector = dataHex.slice(0, 10).toLowerCase();
     const known = SELECTORS[selector];
@@ -71,12 +78,32 @@ export function buildTxSummary(tx) {
       decoded = { selector, label: known.label, params: null };
       if (known.args && known.args.length) {
         try {
-          const words = ethers.AbiCoder.defaultAbiCoder().decode(
-            known.args.map((t) => (t === "uint256" ? "uint256" : "address")),
-            "0x" + dataHex.slice(10),
-          );
-          decoded.params = known.args.map((t, i) => t === "uint256" ? words[i].toString() : words[i]);
-        } catch { decoded.params = null; }
+          const types = known.args.map((t) => (t === "bytes32" ? "bytes32" : t));
+          const words = ethers.AbiCoder.defaultAbiCoder().decode(types, "0x" + dataHex.slice(10));
+          decoded.params = known.args.map((t, i) =>
+            t === "bytes32" ? words[i]
+            : t === "uint256" ? words[i].toString()
+            : ethers.getAddress(words[i]));
+          decoded.argNames = known.argNames ?? null;
+          decodeComplete = true;
+          if (known.opaqueArgs) {
+            flags.push("NESTED/OPAQUE CALLDATA — recursive contents not independently reviewed; inspect with a full decoder before approving");
+            decodeComplete = false;
+          }
+        } catch {
+          decoded.params = null;
+          decodeComplete = false;
+          flags.push("recognized calldata FAILED TO DECODE — review raw calldata before approving");
+        }
+      } else {
+        decodeComplete = false;
+        flags.push("recognized calldata has no argument decoder — review raw calldata before approving");
+      }
+      if (known.authority) {
+        flags.push("AUTHORITY-CHANGING: modifies Safe configuration (owners / threshold / guard / modules / handler)");
+        if (!decodeComplete) {
+          flags.push("AUTHORITY-CHANGING OPERATION WITH INCOMPLETE DECODE — do not approve without full independent review");
+        }
       }
     } else {
       decoded = { selector, label: `UNKNOWN selector ${selector}`, params: null };
@@ -90,7 +117,7 @@ export function buildTxSummary(tx) {
   if (!ethers.isAddress(tx.to)) {
     throw new SafeValidationError("invalid-recipient", `recipient ${tx.to} is not an address`);
   }
-  return { operation: op, operationCode: tx.operation, valueWei: tx.value, dataBytes, dataPreview: dataHex.slice(0, 74) + (dataBytes > 36 ? `… (+${Math.max(0, dataBytes - 36)} bytes)` : ""), decoded, flags };
+  return { operation: op, operationCode: tx.operation, valueWei: tx.value, dataBytes, dataPreview: dataHex.slice(0, 74) + (dataBytes > 36 ? `… (+${Math.max(0, dataBytes - 36)} bytes)` : ""), decoded, decodeComplete, flags };
 }
 
 const SAFE_EIP712_TYPE = [
