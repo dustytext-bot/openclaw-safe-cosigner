@@ -270,3 +270,113 @@ test("boundary: long ints, refunds, authority ops — mandatory fields survive i
   assert.ok(d2.flags.some((f) => /NOT FULLY DECODED/.test(f)));
   assert.ok(d2.flags.some((f) => /nonzero gas refund/.test(f)));
 });
+
+test("hook card boundary: description against hook-returned payload (remediation #6)", async () => {
+  process.env.COSIGN_TEST = "1";
+  process.env.COSIGN_NO_VOID = "1"; // diagnostics must never void live grants
+  // KEY ORDERING: the gate's StateStore loads its file at register() time.
+  // Fixtures must exist on disk BEFORE register() so the gate's memory view
+  // includes them. (Stale-instance reads after register() do not see them.)
+  const REPO = "/home/openpi/projects/openclaw-safe-cosigner";
+  const STATE = REPO + "/state.json";
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { StateStore } = await import("../src/state.js");
+  const { ethers: e } = await import("ethers");
+  const { computeSafeTxHash, buildTxSummary } = await import("../src/validate.js");
+
+  const backup = fs.existsSync(STATE) ? fs.readFileSync(STATE, "utf8") : null;
+  const tmpState = REPO + "/state.json";
+
+  const fixtures = [];
+  async function makeFixture(tag, txArgs) {
+    const safe = "0x" + "9a".repeat(20);
+    const nonce = txArgs.nonce ?? 1;
+    const tx = {
+      to: txArgs.to, value: txArgs.value, data: txArgs.data,
+      operation: txArgs.operation ?? 0, safeTxGas: txArgs.safeTxGas ?? 0,
+      baseGas: txArgs.baseGas ?? 0, gasPrice: txArgs.gasPrice ?? "0",
+      gasToken: e.ZeroAddress, refundReceiver: txArgs.refundReceiver ?? e.ZeroAddress,
+      nonce,
+    };
+    const hash = computeSafeTxHash(safe, 8453, tx);
+    const summary = buildTxSummary(tx);
+    const rid = "hooktest-" + tag + "-" + Math.random().toString(36).slice(2, 8);
+    fixtures.push(rid);
+    return { rid, tx, hash, summary };
+  }
+
+  // Build ALL fixtures on disk BEFORE register().
+  const f1args = {
+    to: e.Wallet.createRandom().address, value: "0",
+    data: "0x095ea7b3" + e.AbiCoder.defaultAbiCoder().encode(["address", "uint256"], [e.Wallet.createRandom().address, e.MaxUint256]).slice(2),
+    nonce: 20,
+  };
+  const f2args = {
+    to: "0x" + "44".repeat(20), value: "12345678901234567",
+    data: "0xdeadbeef" + "33".repeat(64), operation: 1, safeTxGas: 1, baseGas: 1, gasPrice: "1",
+    gasToken: e.ZeroAddress, refundReceiver: e.Wallet.createRandom().address, nonce: 21,
+  };
+  const f1 = await makeFixture("erc20", f1args);
+  const f2 = await makeFixture("delegateunknown", f2args);
+  {
+    const pre = new StateStore(tmpState, console);
+    for (const f of [f1, f2]) {
+      await pre.create({
+        requestId: f.rid, state: "analyzing", createdAt: new Date().toISOString(),
+        safeTxHash: f.hash, network: "base", linkSafe: null,
+        validated: {
+          network: "base", chainId: 8453, safeAddress: "0x" + "9a".repeat(20),
+          safeVersion: "1.3.0", threshold: 2, owners: ["0x" + "11".repeat(20)],
+          cosigner: "0x" + "22".repeat(20), otherOwners: ["0x" + "11".repeat(20)],
+          tx: f.tx, safeTxHash: f.hash, txSummary: f.summary,
+        },
+        analysis: { status: "completed" }, approval: null, configVersion: 1,
+      });
+    }
+  }
+
+  const hooks = [];
+  const api = {
+    id: "cosign-gate", name: "Cosign Gate",
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    source: REPO + "/index.js",
+    pluginConfig: { signingKeyFile: "/tmp/hooktest-nokey-0600", allowedAgentId: "main" },
+    registerTool: () => {}, registerHook: () => {},
+    on: (n, h) => hooks.push(h),
+    session: {}, agent: {},
+  };
+  const mod = await import(REPO + "/index.js");
+  await Promise.resolve(mod.default.register(api));
+  const gate = hooks[0];
+  assert.ok(gate, "gate hook registered");
+
+  // Case 1: ERC-20 approve with MaxUint256 arg — decoded args survive hook payload.
+  {
+    const out = await gate({ toolName: "cosign_execute", params: { requestId: f1.rid } }, { agentId: "main" });
+    assert.ok(out?.requireApproval?.description, "card offered for erc20");
+    const desc = out.requireApproval.description;
+    assert.match(desc, /ERC-20 approve/);
+    assert.match(desc, /spender=0x/);
+    assert.match(desc, /amount=115792089237316195423570985008687907853269984665640564039457584007913129639935/);
+    assert.ok(desc.includes("Approve once"), "disclaimer survives");
+    assert.match(desc, /Decode: complete/);
+  }
+
+  // Case 2: delegatecall + unknown selector + refunds — all warnings survive.
+  {
+    const out = await gate({ toolName: "cosign_execute", params: { requestId: f2.rid } }, { agentId: "main" });
+    assert.ok(out?.requireApproval?.description, "card offered for delegateunknown");
+    const desc = out.requireApproval.description;
+    assert.match(desc, /Action: DELEGATECALL/);
+    assert.match(desc, /UNKNOWN selector/);
+    assert.match(desc, /nonzero gas refund/);
+    assert.match(desc, /Decode: INCOMPLETE/);
+  }
+
+  // Cleanup: restore the original state file.
+  if (backup !== null) fs.writeFileSync(STATE, backup);
+  else fs.rmSync(STATE, { force: true });
+  const restored = backup === null ? !fs.existsSync(STATE) : (fs.readFileSync(STATE, "utf8") === backup);
+  assert.ok(restored, "state file restored");
+});

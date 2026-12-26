@@ -65,3 +65,8 @@
   the card; AUTHORITY-CHANGING + do-not-approve-without-review flags
 - Boundary regression tests: MaxUint256 args preserved, refund flags,
   delegatecall+unknown combos
+
+## 0.2.3 — registry-scan remediation release (identical content to attempted 0.2.2)
+- Version bump required because the earlier 0.2.2 attempt (pre-merge) was
+  registered as pending-publication on the registry side; ClawHub releases are
+  immutable, so this ships the remediation content as 0.2.3

@@ -507,11 +507,23 @@ export default definePluginEntry({
           // A prior unconsumed authorization still passes through; execute's
           // atomic consumption enforces exactly once. Trust is never extended here.
 
+          // Approval card: buildCardDescription already fits the display
+          // budget by construction (mandatory fields pinned, optional content
+          // sheds under budget, mandatory-only overflow throws). No truncation
+          // happens here — a truncated card would hide security-critical
+          // details and is exactly what the registry scan forbids. If the
+          // description exceeds the display limit the gate throws and fails
+          // closed instead of emitting a lying card.
           const desc = buildCardDescription(stateStore.get(requestId));
-      return {
+          if (desc.length > CARD_DISPLAY_LIMIT) {
+            // Should be unreachable by construction; fail closed if the budget
+            // constants ever drift apart.
+            throw new Error(`approval description exceeds display limit: ${desc.length} > ${MANDATORY_CARD_DISPLAY_LIMIT}`);
+          }
+          return {
             requireApproval: {
               title: "Safe co-signature",
-              description: desc.length > 512 ? desc.slice(0, 509) + "..." : desc,
+              description: desc,
               severity: "critical",
               timeoutMs: APPROVAL_VALID_MS,
               allowedDecisions: ALLOWED_DECISIONS,
@@ -821,7 +833,12 @@ try {
      *  boilerplate) may be shortened. If the mandatory set alone exceeds the
      *  display limit the card is refused — fail closed, never a lying
      *  substring. */
-    const CARD_MAX_CHARS = 900;
+    // Real delivery capacities (measured from the installed gateway dist):
+// - Telegram approval detail: 2800 chars (approval-terminal)
+// - Generic plugin approval detail: 16384 chars (plugin-approvals)
+// Budget = min(...) minus safety margin - we have never needed even 1000.
+const CARD_DISPLAY_LIMIT = 2800; // tightest real delivery capacity (Telegram card detail)
+const CARD_MAX_CHARS = CARD_DISPLAY_LIMIT; // fail-closed boundary identical to display limit
     function hexLine(hexStr, maxRun) { // keep 0x + head+tail, never drop content silently
       return hexStr.length <= maxRun ? hexStr : hexStr.slice(0, 12) + "…" + hexStr.slice(-10) + ` (${hexStr.length} chars)`;
     }
@@ -843,6 +860,24 @@ try {
       const v = r.validated;
       const t = v.tx;
       const sum = v.txSummary ?? {};
+      // Decoded semantics are MANDATORY when present (scan finding #2):
+      // recipients, amounts, authority args, decode status, warnings — none of
+      // these may shed before identifiers do.
+      const semantic = [];
+      if (sum.decoded?.label) {
+        const args = sum.decoded.params && sum.decoded.params.length
+          ? ` (${sum.decoded.argNames?.length === sum.decoded.params.length
+              ? sum.decoded.argNames.map((n, i) => `${n}=${sum.decoded.params[i]}`).join(", ")
+              : sum.decoded.params.join(", ")})`
+          : "";
+        semantic.push(`Calldata: ${sum.decoded.label}${args}${sum.decoded.selector ? ` [sel ${sum.decoded.selector}]` : ""}`);
+      }
+      if (typeof sum.decodeComplete === "boolean") {
+        semantic.push(`Decode: ${sum.decodeComplete ? "complete ✓" : "INCOMPLETE — raw calldata review required before approving"}`);
+      }
+      const warnings = (sum.flags ?? []).map((f) => `⚠ ${f}`);
+      const semanticBlock = [...semantic, ...warnings];
+      // Mandatory set = identity + semantics + warnings. Optional = signer/boilerplate.
       const mandatory = [
         `Action: ${sum.operation ?? "CALL"}`,
         `To: ${t.to}`,
@@ -851,23 +886,10 @@ try {
         `Network: ${NETWORKS[v.network].label}`,
         `Transaction: ${v.safeTxHash}`,
         `Request: ${r.requestId}`,
+        ...semanticBlock,
         `Approve once = co-sign + submit confirmation (NOT execution). Fresh approval required every time.`,
       ];
       const optional = [];
-      if (sum.decoded?.label) {
-        const args = sum.decoded.params && sum.decoded.params.length
-          ? ` (${sum.decoded.argNames?.length === sum.decoded.params.length
-              ? sum.decoded.argNames.map((n, i) => `${n}=${sum.decoded.params[i]}`).join(", ")
-              : sum.decoded.params.join(", ")})`
-          : "";
-        optional.push(`Calldata: ${sum.decoded.label}${args}${sum.decoded.selector ? ` [sel ${sum.decoded.selector}]` : ""}`);
-      }
-      if (typeof sum.decodeComplete === "boolean") {
-        optional.push(`Decode: ${sum.decodeComplete ? "complete ✓" : "INCOMPLETE — raw calldata review required before approving"}`);
-      }
-      if (sum.flags?.length) {
-        for (const f of sum.flags) optional.push(`⚠ ${f}`);
-      }
       optional.push(`Co-signer: ${v.cosigner} (${signerMode()} signer)`);
       const text = budgetCard(mandatory, optional);
       return text;
